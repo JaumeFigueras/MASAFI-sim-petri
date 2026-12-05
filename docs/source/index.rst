@@ -29,12 +29,8 @@ Coloured                Tokens that carry a value                   Planned
 Coloured Timed          Both of the above                           Planned
 ======================  ==========================================  =========================================
 
-Installation
-------------
-
-.. code-block:: bash
-
-   pip install -e ".[dev,docs]"
+.. Installation and the API reference are reached from the sidebar only:
+   their toctrees are hidden so the front page lists just the user guide.
 
 .. toctree::
    :maxdepth: 2
@@ -45,7 +41,13 @@ Installation
    io/index
 
 .. toctree::
-   :maxdepth: 2
+   :hidden:
+   :caption: Installation
+
+   installation
+
+.. toctree::
+   :hidden:
    :caption: API reference
 
    api/modules
