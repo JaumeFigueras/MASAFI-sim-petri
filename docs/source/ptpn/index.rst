@@ -175,17 +175,17 @@ The model is split into one class per concept, each in its own module under
 
 :class:`~masafi_sim_petri.petri_net.place.Place`
    A named holder of tokens. Knows its current marking and the initial marking
-   it is reset to. **Implemented** — see :doc:`place`.
+   it is reset to. See :doc:`place`.
 
 :class:`~masafi_sim_petri.petri_net.transition.Transition`
    An event. Enabled when its input places can supply the weights of the arcs
    reaching it; firing moves the tokens. Carries no state of its own in a P/T
-   net. **Implemented** — see :doc:`transition`.
+   net. See :doc:`transition`.
 
 :class:`~masafi_sim_petri.petri_net.arc.Arc`
    A weighted, directed connection between a place and a transition. Its
-   direction decides whether firing consumes tokens or produces them.
-   **Implemented** — see :doc:`arc`.
+   direction decides whether firing consumes tokens or produces them. See
+   :doc:`arc`.
 
 ``ArcInhibition``
    An inhibitor arc, which enables its transition only when the place is
@@ -202,8 +202,8 @@ The model is split into one class per concept, each in its own module under
    The net: it owns the places, the transitions and, importantly, the
    connectivity. Places and transitions hold no references to their arcs, so
    the model is an acyclic object graph and each class can be tested on its
-   own. Enabling and firing are therefore operations on the net.
-   **Implemented** — see :doc:`petri_net`.
+   own. Enabling and firing are therefore operations on the net. See
+   :doc:`petri_net`.
 
 Keeping connectivity in one place also keeps the model free of any simulation
 machinery: the same net object can be handed to the reachability analysis in
