@@ -4,7 +4,37 @@ For the full list of built-in configuration values, see the documentation:
 https://www.sphinx-doc.org/en/master/usage/configuration.html
 """
 
+import subprocess
 from importlib.metadata import version as _version
+from pathlib import Path
+
+
+def _last_commit_date(directory: Path) -> str | None:
+    """Return the date of the last commit of the git repository.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Any directory inside the repository; git searches upwards from it.
+
+    Returns
+    -------
+    str or None
+        The committer date of ``HEAD`` as ``YYYY-MM-DD``, or ``None`` when it
+        cannot be read: git is not installed, ``directory`` is not inside a
+        repository, or the repository has no commits yet.
+    """
+    try:
+        result = subprocess.run(
+            ['git', 'log', '-1', '--format=%cs'],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return result.stdout.strip() or None
 
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
@@ -18,6 +48,14 @@ author = 'Jaume Figueras'
 # package to be installed (``pip install -e ".[docs]"``).
 release = _version('masafi-sim-petri')
 version = '.'.join(release.split('.')[:2])
+
+# ``|last_commit|`` is available on every page. The front page uses it to date
+# the status of the net class still in progress. It is read from git at build
+# time, so it never has to be updated by hand: the published docs are rebuilt
+# on every push to main and always show the commit they were built from.
+rst_epilog = f"""
+.. |last_commit| replace:: {_last_commit_date(Path(__file__).parent) or 'unknown'}
+"""
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
