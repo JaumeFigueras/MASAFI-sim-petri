@@ -50,9 +50,10 @@ class PetriNet:
         If any argument holds an object of the wrong type.
     ValueError
         For anything :meth:`add_place`, :meth:`add_transition` or
-        :meth:`add_arc` refuses: a repeated node, two places or two
-        transitions sharing a name, an arc reaching a node the net was not
-        given, or a second arc joining the same pair in the same direction.
+        :meth:`add_arc` refuses: a repeated node, two nodes sharing a name
+        (two places, two transitions, or a place and a transition), an arc
+        reaching a node the net was not given, or a second arc joining the
+        same pair in the same direction.
 
     Examples
     --------
@@ -134,8 +135,8 @@ class PetriNet:
         Parameters
         ----------
         place : Place
-            Place to add. Its name must not already be used by another place
-            of this net.
+            Place to add. Its name must not already be used by any node of
+            this net, place or transition.
 
         Returns
         -------
@@ -146,15 +147,12 @@ class PetriNet:
         Raises
         ------
         ValueError
-            If the place is already in the net, or if another place of the net
-            has the same name.
+            If the place is already in the net, or if a place or a transition
+            of the net already has its name.
         """
         if place in self._affected:
             raise ValueError(f'Place {place.name!r} is already in the net')
-        if place.name in self._place_index:
-            raise ValueError(
-                f'The net already has a place named {place.name!r}'
-            )
+        self._check_name_is_free(place.name)
         self._places.append(place)
         self._place_index[place.name] = place
         self._affected[place] = set()
@@ -166,8 +164,8 @@ class PetriNet:
         Parameters
         ----------
         transition : Transition
-            Transition to add. Its name must not already be used by another
-            transition of this net.
+            Transition to add. Its name must not already be used by any node
+            of this net, place or transition.
 
         Returns
         -------
@@ -178,17 +176,14 @@ class PetriNet:
         Raises
         ------
         ValueError
-            If the transition is already in the net, or if another transition
-            of the net has the same name.
+            If the transition is already in the net, or if a place or a
+            transition of the net already has its name.
         """
         if transition in self._input_arcs:
             raise ValueError(
                 f'Transition {transition.name!r} is already in the net'
             )
-        if transition.name in self._transition_index:
-            raise ValueError(
-                f'The net already has a transition named {transition.name!r}'
-            )
+        self._check_name_is_free(transition.name)
         self._transitions.append(transition)
         self._transition_index[transition.name] = transition
         self._input_arcs[transition] = []
@@ -276,15 +271,12 @@ class PetriNet:
         ------
         ValueError
             If the place is not in the net, if `name` is empty or blank, or if
-            another place of the net already has that name.
+            a place or a transition of the net already has that name.
         """
         self._require_place(place)
         if name == place.name:
             return
-        if name in self._place_index:
-            raise ValueError(
-                f'The net already has a place named {name!r}'
-            )
+        self._check_name_is_free(name)
         old_name = place.name
         place._set_name(name)
         del self._place_index[old_name]
@@ -313,15 +305,12 @@ class PetriNet:
         ------
         ValueError
             If the transition is not in the net, if `name` is empty or blank,
-            or if another transition of the net already has that name.
+            or if a place or a transition of the net already has that name.
         """
         self._require_transition(transition)
         if name == transition.name:
             return
-        if name in self._transition_index:
-            raise ValueError(
-                f'The net already has a transition named {name!r}'
-            )
+        self._check_name_is_free(name)
         old_name = transition.name
         transition._set_name(name)
         del self._transition_index[old_name]
@@ -655,6 +644,35 @@ class PetriNet:
         if transition not in self._input_arcs:
             raise ValueError(
                 f'Transition {transition.name!r} is not in the net'
+            )
+
+    def _check_name_is_free(self, name: str) -> None:
+        """Raise if a node of this net already has a name.
+
+        A name identifies one node of the net, whichever kind it is: no two
+        places, no two transitions, and no place and transition may share
+        one. PNML writes the name as the ``id`` of the node, and an ``id``
+        must be unique in a document.
+
+        Names are compared exactly, case included, as Python compares
+        identifiers: ``'Buffer'`` and ``'buffer'`` are two different names.
+
+        Parameters
+        ----------
+        name : str
+            Name about to be given to a place or a transition of this net.
+
+        Raises
+        ------
+        ValueError
+            If a place or a transition of the net already has `name`. The
+            message says which kind of node holds it.
+        """
+        if name in self._place_index:
+            raise ValueError(f'The net already has a place named {name!r}')
+        if name in self._transition_index:
+            raise ValueError(
+                f'The net already has a transition named {name!r}'
             )
 
     def __str__(self) -> str:

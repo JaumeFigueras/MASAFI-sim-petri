@@ -18,7 +18,7 @@ class Place:
     name : str
         Name of the place. It identifies the place within a net, which is
         where uniqueness is enforced; a place on its own does not know about
-        other places.
+        the other nodes of the net.
     initial_marking : int, optional
         Number of tokens the place holds when the net starts, and the value
         restored by :meth:`reset`. Defaults to ``0``.

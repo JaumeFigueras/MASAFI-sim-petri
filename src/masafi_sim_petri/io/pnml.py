@@ -85,7 +85,9 @@ def to_element(
     Notes
     -----
     Places and transitions are given the name of the node as their ``id``.
-    Arcs, which the model does not name, are given ``arc1``, ``arc2`` and so
+    The net keeps names unique across places and transitions, so these ids
+    are unique in the document, as PNML requires. Arcs, which the model does
+    not name, are given ``arc1``, ``arc2`` and so
     on in the order they were added to the net.
 
     Examples

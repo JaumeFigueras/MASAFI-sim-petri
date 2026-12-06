@@ -22,7 +22,7 @@ class Transition:
     name : str
         Name of the transition. It identifies the transition within a net,
         which is where uniqueness is enforced; a transition on its own does
-        not know about other transitions.
+        not know about the other nodes of the net.
 
     Raises
     ------
