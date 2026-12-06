@@ -52,53 +52,60 @@ Asking, then taking
 Three methods make up the working interface, and they come in a deliberate
 order:
 
-:meth:`~Place.has_tokens`
+:meth:`has_tokens(count: int = 1) -> bool <Place.has_tokens>`
    Does this place hold at least ``count`` tokens? A pure query. This is the
    enabling test: before a transition fires, each of its input places is asked
    whether it can supply the weight of the arc that connects them.
+   A ``count`` of ``0`` is always satisfied, even by an empty place. A negative
+   ``count`` is refused with :exc:`ValueError`: no place can hold fewer than
+   zero tokens, so the question has no meaningful answer. Asking for more tokens
+   than the place holds is not an error; the answer is simply ``False``.
 
-:meth:`~Place.remove_tokens`
+:meth:`remove_tokens(count: int = 1) -> None <Place.remove_tokens>`
    Take ``count`` tokens out. Used when a transition consumes its inputs.
+   A ``count`` of ``0`` leaves the marking unchanged. Two values are refused
+   with :exc:`ValueError`, and the marking is left exactly as it was:
 
-:meth:`~Place.add_tokens`
+   * a negative ``count``, which would add tokens instead of removing them;
+   * a ``count`` greater than the current marking, since a place cannot hold
+     fewer than zero tokens.
+
+:meth:`add_tokens(count: int = 1) -> None <Place.add_tokens>`
    Put ``count`` tokens in. Used when a transition produces its outputs.
+   A ``count`` of ``0`` leaves the marking unchanged. A negative ``count`` is
+   refused with :exc:`ValueError`, since it would remove tokens instead of
+   adding them, and the marking is left exactly as it was. There is no upper
+   limit: places are unbounded.
 
-Removing more tokens than the place holds raises :exc:`ValueError` rather than
-emptying the place or clamping at zero. This is a guard, not a control flow:
-the caller is expected to have asked :meth:`~Place.has_tokens` first, so a
-failure here
-means the firing rule skipped its enabling test. Failing loudly at the point of
-the mistake is worth more than a marking that silently drifts.
+Removing more tokens than the place holds is refused rather than emptying the
+place or clamping at zero. This is a guard, not a control flow: the caller is
+expected to have asked :meth:`~Place.has_tokens` first, so a failure here means
+the firing rule skipped its enabling test. Failing loudly at the point of the
+mistake is worth more than a marking that silently drifts.
 
 .. doctest::
 
    >>> buffer = Place('buffer', initial_marking=1)
    >>> buffer.has_tokens(2)
    False
+   >>> buffer.has_tokens(-1)
+   Traceback (most recent call last):
+       ...
+   ValueError: Cannot test for a negative number of tokens, got -1
    >>> buffer.remove_tokens(2)
    Traceback (most recent call last):
        ...
    ValueError: Cannot remove 2 tokens from place 'buffer', which holds 1
-
-Why methods rather than arithmetic
-----------------------------------
-
-:attr:`Place.marking` is a plain integer, so ``place.marking -= 1`` would work.
-The methods exist anyway, and the reason is the nets that come later.
-
-In a coloured net a place holds tokens that carry values, and the question
-"does this place have two tokens?" becomes "does this place have two tokens *of
-this colour*?". A coloured place answers that by overriding
-:meth:`~Place.has_tokens`, :meth:`~Place.remove_tokens` and
-:meth:`~Place.add_tokens` — the three methods widen, while
-:attr:`Place.marking` keeps meaning exactly what it means here: the total
-number of tokens. Every rule written against the base class stays true of the
-subclass.
-
-If the rest of the library manipulated :attr:`Place.marking` arithmetically
-instead, that
-extension point would not exist, and coloured nets would need a parallel
-implementation of the firing rule.
+   >>> buffer.remove_tokens(-1)
+   Traceback (most recent call last):
+       ...
+   ValueError: Cannot remove a negative number of tokens, got -1
+   >>> buffer.add_tokens(-1)
+   Traceback (most recent call last):
+       ...
+   ValueError: Cannot add a negative number of tokens, got -1
+   >>> buffer.marking
+   1
 
 Assigning a marking directly
 ----------------------------

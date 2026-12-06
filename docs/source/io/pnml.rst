@@ -131,10 +131,10 @@ readable names rather than identifiers like ``n17``:
    >>> from_pnml(document).place('buffer').name
    'buffer'
 
-If two nodes carry the same name the net refuses the second, since names
-identify a node within a net. That is reported as a
-:class:`PnmlError` naming the document's own identifier, so the offending
-element can be found.
+If two nodes carry the same name the net refuses the second, a place and a
+transition included, since a name identifies one node within a net. That is
+reported as a :class:`PnmlError` naming the document's own identifier, so the
+offending element can be found.
 
 What the model does not hold
 ----------------------------

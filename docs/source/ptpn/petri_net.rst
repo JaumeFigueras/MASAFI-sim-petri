@@ -101,20 +101,23 @@ What the net refuses
 that an arc joins a place and a transition. The rules that need a view of the
 whole net are enforced here.
 
-**A node cannot be added twice**, and **two places cannot share a name**, nor
-two transitions. Names identify a node within a net, so duplicates would make
-lookup ambiguous and the marking vector wrong.
-
-A place and a transition *may* share a name. They are separate sets, indexed
-separately, and there is no lookup that would have to choose between them:
+**A node cannot be added twice**, and **no two nodes can share a name**: not
+two places, not two transitions, and not a place and a transition. A name
+identifies one node of the net. Two places with one name would make lookup
+ambiguous and the marking vector wrong. A place and a transition with one name
+could still be looked up apart, but the net could not be saved: PNML writes the
+name as the ``id`` of the node, and an ``id`` must be unique in a document (see
+:doc:`/io/pnml`). The message names the node that already holds the name:
 
 .. doctest::
 
-   >>> ambiguous = PetriNet()
-   >>> _ = ambiguous.add_place(Place('n'))
-   >>> _ = ambiguous.add_transition(Transition('n'))
-   >>> ambiguous.place('n').name, ambiguous.transition('n').name
-   ('n', 'n')
+   >>> net.add_transition(Transition('waiting'))
+   Traceback (most recent call last):
+       ...
+   ValueError: The net already has a place named 'waiting'
+
+Names are compared exactly, case included, as Python compares its own names:
+``'Waiting'`` and ``'waiting'`` are two different names.
 
 **Both endpoints of an arc must already be in the net.** An arc reaching a node
 the net does not hold would quietly join two nets into one object graph:
@@ -411,8 +414,8 @@ all.
 What renaming refuses
 ~~~~~~~~~~~~~~~~~~~~~
 
-Names stay unique, so a name already taken by another node of the same kind is
-rejected, and the net is left exactly as it was:
+Names stay unique, so a name already taken by another node, place or
+transition, is rejected, and the net is left exactly as it was:
 
 .. doctest::
 
@@ -420,6 +423,10 @@ rejected, and the net is left exactly as it was:
    Traceback (most recent call last):
        ...
    ValueError: The net already has a place named 'served'
+   >>> net.rename_place(net.place('queue'), 'serve')
+   Traceback (most recent call last):
+       ...
+   ValueError: The net already has a transition named 'serve'
    >>> net.place('queue').name
    'queue'
 
