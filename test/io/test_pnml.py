@@ -362,6 +362,23 @@ class TestReadingRejections:
                 )
             )
 
+    def test_a_place_and_a_transition_with_the_same_name(self) -> None:
+        """Their ids differ, but the net refuses the shared name all the same.
+
+        Places are read before transitions, so the transition is the node
+        refused, and the error names its identifier.
+        """
+        with pytest.raises(
+            PnmlError, match="'t1' cannot be added.*already has a place named"
+        ):
+            from_pnml(
+                document(
+                    '<place id="p1"><name><text>same</text></name></place>'
+                    '<transition id="t1"><name><text>same</text></name>'
+                    '</transition>'
+                )
+            )
+
     def test_an_initial_marking_that_is_not_a_number(self) -> None:
         """A marking counts tokens, so text is not acceptable."""
         with pytest.raises(PnmlError, match='not a whole number'):

@@ -129,6 +129,17 @@ class TestConstructor:
         with pytest.raises(ValueError, match='already has a place named'):
             PetriNet(places=[Place('p1'), Place('p1')])
 
+    def test_a_place_and_a_transition_sharing_a_name_are_rejected(
+        self,
+    ) -> None:
+        """A name identifies one node, whichever kind it is.
+
+        Places are added before transitions, so it is the transition that is
+        refused, and the message names the place that holds the name.
+        """
+        with pytest.raises(ValueError, match="already has a place named 'n'"):
+            PetriNet(places=[Place('n')], transitions=[Transition('n')])
+
     def test_an_arc_to_an_unlisted_node_is_rejected(self) -> None:
         """The constructor does not adopt a node it was not given."""
         p1 = Place('p1')
@@ -219,15 +230,23 @@ class TestAddPlace:
         with pytest.raises(ValueError, match='already has a place named'):
             net.add_place(Place('p1'))
 
-    def test_a_place_may_share_a_name_with_a_transition(
+    def test_a_place_cannot_take_the_name_of_a_transition(
         self, net: PetriNet
     ) -> None:
-        """Places and transitions are separate sets, indexed separately."""
-        net.add_place(Place('n'))
+        """A name identifies one node of the net, place or transition.
+
+        PNML writes the name as the ``id`` of the node, and an ``id`` must be
+        unique in a document, so a shared name would be written as an invalid
+        file. The refused place is not added.
+        """
         net.add_transition(Transition('n'))
 
-        assert net.place('n').name == 'n'
-        assert net.transition('n').name == 'n'
+        with pytest.raises(
+            ValueError, match="already has a transition named 'n'"
+        ):
+            net.add_place(Place('n'))
+
+        assert net.places == ()
 
 
 class TestAddTransition:
@@ -265,6 +284,32 @@ class TestAddTransition:
 
         with pytest.raises(ValueError, match='already has a transition named'):
             net.add_transition(Transition('t1'))
+
+    def test_a_transition_cannot_take_the_name_of_a_place(
+        self, net: PetriNet
+    ) -> None:
+        """The mirror of the rule for places; the transition is not added."""
+        net.add_place(Place('n'))
+
+        with pytest.raises(ValueError, match="already has a place named 'n'"):
+            net.add_transition(Transition('n'))
+
+        assert net.transitions == ()
+
+    def test_names_differing_only_in_case_are_different(
+        self, net: PetriNet
+    ) -> None:
+        """Names are compared exactly, case included, as Python compares them.
+
+        This passes before and after names became unique across places and
+        transitions. It is here to record that the case rule is a decision,
+        not an oversight.
+        """
+        place = net.add_place(Place('Buffer'))
+        transition = net.add_transition(Transition('buffer'))
+
+        assert net.place('Buffer') is place
+        assert net.transition('buffer') is transition
 
 
 class TestAddArc:
@@ -1013,6 +1058,34 @@ class TestRenaming:
 
         with pytest.raises(ValueError, match='already has a transition named'):
             net.rename_transition(first, 't2')
+
+    def test_a_place_cannot_take_the_name_of_a_transition(
+        self, server_net: PetriNet
+    ) -> None:
+        """Renaming obeys the rule adding does, and a refusal changes nothing."""
+        waiting = server_net.place('waiting')
+
+        with pytest.raises(
+            ValueError, match="already has a transition named 'serve'"
+        ):
+            server_net.rename_place(waiting, 'serve')
+
+        assert waiting.name == 'waiting'
+        assert server_net.place('waiting') is waiting
+
+    def test_a_transition_cannot_take_the_name_of_a_place(
+        self, server_net: PetriNet
+    ) -> None:
+        """The mirror of the rule for places, equally without side effects."""
+        serve = server_net.transition('serve')
+
+        with pytest.raises(
+            ValueError, match="already has a place named 'server'"
+        ):
+            server_net.rename_transition(serve, 'server')
+
+        assert serve.name == 'serve'
+        assert server_net.transition('serve') is serve
 
     @pytest.mark.parametrize('name', ['', ' '])
     def test_a_blank_name_is_rejected(
