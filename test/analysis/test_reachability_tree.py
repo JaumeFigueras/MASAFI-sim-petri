@@ -5,62 +5,17 @@ the label each leaf gets and why it stopped there -- what the level limit does,
 how an unbounded net is handled, and the queries and drawing the result offers.
 """
 
+import types
+
 import pytest
 
 from masafi_sim_petri.analysis import (
+    MarkingTree,
     NodeLabel,
     ReachabilityTree,
     UnboundedNetError,
 )
 from masafi_sim_petri.petri_net import Arc, PetriNet, Place, Transition
-
-
-@pytest.fixture
-def choice_net() -> PetriNet:
-    """Return a net with a choice, a cycle and a dead end.
-
-    ``t1`` moves the token to ``p2`` and ``t3`` brings it back, so that branch
-    closes on a marking already seen. ``t2`` moves it to ``p3``, where nothing
-    is enabled.
-
-    Returns
-    -------
-    PetriNet
-        A net with three places, three transitions and six arcs.
-    """
-    net = PetriNet()
-    p1 = net.add_place(Place('p1', initial_marking=1))
-    p2 = net.add_place(Place('p2'))
-    p3 = net.add_place(Place('p3'))
-    t1 = net.add_transition(Transition('t1'))
-    t2 = net.add_transition(Transition('t2'))
-    t3 = net.add_transition(Transition('t3'))
-    net.add_arc(Arc(p1, t1))
-    net.add_arc(Arc(t1, p2))
-    net.add_arc(Arc(p1, t2))
-    net.add_arc(Arc(t2, p3))
-    net.add_arc(Arc(p2, t3))
-    net.add_arc(Arc(t3, p1))
-    return net
-
-
-@pytest.fixture
-def unbounded_net() -> PetriNet:
-    """Return a net whose ``buffer`` place grows without limit.
-
-    Returns
-    -------
-    PetriNet
-        A net with two places, one transition and three arcs.
-    """
-    net = PetriNet()
-    running = net.add_place(Place('running', initial_marking=1))
-    buffer = net.add_place(Place('buffer'))
-    produce = net.add_transition(Transition('produce'))
-    net.add_arc(Arc(running, produce))
-    net.add_arc(Arc(produce, running))
-    net.add_arc(Arc(produce, buffer))
-    return net
 
 
 class TestTheRoot:
@@ -359,6 +314,20 @@ class TestQueries:
         assert [t.name for t in old.firing_sequence()] == ['t1', 't3']
 
 
+class TestTheMarkingType:
+    """What kind of marking a reachability tree holds."""
+
+    def test_a_reachability_tree_holds_plain_markings(self) -> None:
+        """Every node is a marking the net reaches, so no node holds ω.
+
+        The type says so: the tree is a :class:`MarkingTree` of
+        ``tuple[int, ...]``, the same type as ``PetriNet.marking``.
+        """
+        assert types.get_original_bases(ReachabilityTree) == (
+            MarkingTree[tuple[int, ...]],
+        )
+
+
 class TestDrawing:
     """The tree as text, which is how it is checked by eye."""
 
@@ -396,12 +365,12 @@ class TestDrawing:
 
 
 class TestTheNetIsLeftAlone:
-    """Building a tree fires the net, but must not be observable."""
+    """The tree is computed from the net, never by running it."""
 
     def test_the_marking_survives_a_finished_tree(
         self, choice_net: PetriNet
     ) -> None:
-        """The marking the net stood in is restored."""
+        """The net stands where it stood before the tree was built."""
         choice_net.fire(choice_net.transition('t1'))
         marking = choice_net.marking
         ReachabilityTree(choice_net)
@@ -410,8 +379,32 @@ class TestTheNetIsLeftAlone:
     def test_the_marking_survives_a_refusal(
         self, unbounded_net: PetriNet
     ) -> None:
-        """Raising is not an excuse to leave the net mid-firing."""
+        """Raising part way through the tree leaves the net alone too."""
         marking = unbounded_net.marking
         with pytest.raises(UnboundedNetError):
             ReachabilityTree(unbounded_net)
         assert unbounded_net.marking == marking
+
+    def test_the_net_is_never_fired(
+        self, choice_net: PetriNet, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The tree fires its own tuples, not the net.
+
+        It is built by the same walk as the coverability tree, which cannot
+        fire the net once a marking holds ω. So the arcs are read once and
+        the net is never asked to fire, and a net being simulated elsewhere
+        is not disturbed while its tree is built.
+        """
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            """Fail the test if called.
+
+            Raises
+            ------
+            AssertionError
+                Always.
+            """
+            raise AssertionError('the net was fired')
+
+        monkeypatch.setattr(choice_net, 'fire', refuse)
+        assert len(ReachabilityTree(choice_net)) == 4

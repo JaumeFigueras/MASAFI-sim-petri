@@ -7,8 +7,11 @@ nodes it was given. What fills a tree with the right nodes is tested with each
 construction that does it.
 """
 
+import typing
+
 import pytest
 
+from masafi_sim_petri.analysis import Omega
 from masafi_sim_petri.analysis.marking_tree import (
     MarkingTree,
     MarkingTreeNode,
@@ -185,11 +188,19 @@ class TestTheTree:
             node.marking for node in tree.nodes_labelled(NodeLabel.OLD)
         ] == [(1, 0, 0)]
 
-    def test_the_deadlocks_are_the_dead_nodes(
-        self, tree: MarkingTree
-    ) -> None:
-        """A named selector, for the label that is asked about most."""
-        assert [node.marking for node in tree.deadlocks()] == [(0, 0, 1)]
+    def test_there_is_no_deadlocks_query(self, tree: MarkingTree) -> None:
+        """Only the reachability tree is asked for its deadlocks.
+
+        A dead end that any tree shows is a real deadlock, so the label is
+        shared and :meth:`~MarkingTree.nodes_labelled` still finds it. But
+        only the reachability tree shows *every* deadlock. A coverability
+        tree can hide a dead marking under a node holding ω, and a query
+        named ``deadlocks`` would promise them all.
+        """
+        assert not hasattr(tree, 'deadlocks')
+        assert [
+            node.marking for node in tree.nodes_labelled(NodeLabel.DEADLOCK)
+        ] == [(0, 0, 1)]
 
     def test_a_complete_tree_has_no_truncated_nodes(
         self, tree: MarkingTree
@@ -210,6 +221,34 @@ class TestTheTree:
         stopped = MarkingTree([root, child], False)
         assert stopped.is_complete is False
         assert [node.marking for node in stopped.truncated_nodes()] == [(2,)]
+
+
+class TestTheMarkingType:
+    """A node and a tree are generic over the type of their markings.
+
+    The reachability tree holds plain markings and the coverability tree
+    holds markings that may contain ω. Everything here is shared by both, so
+    the marking type is a parameter rather than a fixed ``tuple[int, ...]``.
+    """
+
+    def test_the_node_and_the_tree_each_take_one_type_parameter(
+        self,
+    ) -> None:
+        """The marking type, and nothing else."""
+        assert len(MarkingTreeNode.__type_params__) == 1
+        assert len(MarkingTree.__type_params__) == 1
+
+    def test_a_marking_is_a_tuple_of_counts_or_omega(self) -> None:
+        """The bound admits both kinds of marking and nothing else."""
+        for cls in (MarkingTreeNode, MarkingTree):
+            (marking_type,) = cls.__type_params__
+            assert marking_type.__bound__ == tuple[int | Omega, ...]
+
+    def test_the_marking_type_can_be_given(self) -> None:
+        """``MarkingTree[tuple[int, ...]]`` is a tree of plain markings."""
+        alias = MarkingTree[tuple[int, ...]]
+        assert typing.get_origin(alias) is MarkingTree
+        assert typing.get_args(alias) == (tuple[int, ...],)
 
 
 class TestDrawing:

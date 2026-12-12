@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-from collections import deque
-
 from masafi_sim_petri.analysis.boundedness import _covers_strictly
 from masafi_sim_petri.analysis.marking_tree import (
     MarkingTree,
     MarkingTreeNode,
     NodeLabel,
     UnboundedNetError,
-    _natural_key,
+    _walk,
 )
 from masafi_sim_petri.petri_net.petri_net import PetriNet
 
 
-class ReachabilityTree(MarkingTree):
+class ReachabilityTree(MarkingTree[tuple[int, ...]]):
     """The reachability tree of a net, built from its initial marking.
 
     The root is :math:`M_0`. Every node is expanded by firing each of its
@@ -32,16 +30,22 @@ class ReachabilityTree(MarkingTree):
     asked, and :attr:`~masafi_sim_petri.analysis.marking_tree.MarkingTree.is_complete`
     reports whether it happened.
 
-    Everything the finished tree can be asked -- its nodes, its leaves, its
-    deadlocks, its drawing -- comes from
+    Most of what the finished tree can be asked -- its nodes, its leaves, its
+    drawing -- comes from
     :class:`~masafi_sim_petri.analysis.marking_tree.MarkingTree`, which the
-    coverability tree will share.
+    :class:`~masafi_sim_petri.analysis.coverability_tree.CoverabilityTree`
+    shares too. Every node holds a marking the net reaches, so the markings
+    are plain ``tuple[int, ...]``, the type of
+    :attr:`PetriNet.marking <masafi_sim_petri.petri_net.petri_net.PetriNet.marking>`.
+    That is also why :meth:`deadlocks` is asked here and nowhere else: a
+    complete reachability tree shows every reachable marking, so it shows
+    every deadlock.
 
     Parameters
     ----------
     net : PetriNet
-        Net to build the tree of. It is fired during construction and its
-        marking is restored before returning.
+        Net to build the tree of. It is never fired: its arcs are read once
+        and the tree fires tuples of its own, so its marking is not touched.
     refuse_unbounded : bool, optional
         Whether to detect an unbounded net and raise instead of building a
         tree that could never be finished. Default ``True``.
@@ -120,80 +124,101 @@ class ReachabilityTree(MarkingTree):
                 'ever; either give a level limit or leave refuse_unbounded '
                 'set'
             )
-        nodes, is_complete = _build(net, refuse_unbounded, max_levels)
+        rule = _refuse_strict_cover if refuse_unbounded else _keep
+        nodes, is_complete = _walk(net, max_levels, rule)
         super().__init__(nodes, is_complete)
 
+    def deadlocks(self) -> tuple[MarkingTreeNode[tuple[int, ...]], ...]:
+        """Return the nodes whose marking enables no transition.
 
-def _build(
-    net: PetriNet, refuse_unbounded: bool, max_levels: int | None
-) -> tuple[tuple[MarkingTreeNode, ...], bool]:
-    """Build the tree, breadth first, from the initial marking of a net.
+        A dead marking reached by several firing sequences appears once,
+        since every later occurrence is labelled
+        :attr:`~masafi_sim_petri.analysis.marking_tree.NodeLabel.OLD`. Each
+        node's
+        :meth:`~masafi_sim_petri.analysis.marking_tree.MarkingTreeNode.firing_sequence`
+        is a sequence that kills the net.
+
+        Returns
+        -------
+        tuple of MarkingTreeNode
+            The deadlock nodes, in the order they were created.
+
+        Notes
+        -----
+        These are all the deadlocks of the net only when the tree is
+        complete. Check
+        :attr:`~masafi_sim_petri.analysis.marking_tree.MarkingTree.is_complete`
+        before reading a ``()`` as deadlock freedom.
+        """
+        return self.nodes_labelled(NodeLabel.DEADLOCK)
+
+    def markings(self) -> tuple[tuple[int, ...], ...]:
+        """Return the distinct markings in the tree, first seen first.
+
+        The same query as on every marking tree, documented again for what
+        it means on this one: every node holds a marking the net reaches.
+
+        Returns
+        -------
+        tuple of tuple of int
+            Each marking once, however many nodes hold it. When the tree is
+            complete this is the reachable set of the net.
+        """
+        return super().markings()
+
+
+def _refuse_strict_cover(
+    fired: tuple[int, ...], path: tuple[tuple[int, ...], ...]
+) -> tuple[int, ...]:
+    """Keep a fired marking as it is, unless it shows the net is unbounded.
+
+    The rule the walk is given when ``refuse_unbounded`` is set.
 
     Parameters
     ----------
-    net : PetriNet
-        Net to build the tree of.
-    refuse_unbounded : bool
-        Whether to raise on an unbounded net.
-    max_levels : int or None
-        The greatest number of levels to build.
+    fired : tuple of int
+        The marking reached by firing.
+    path : tuple of tuple of int
+        The markings from the root to the node that was fired, both
+        included.
 
     Returns
     -------
-    tuple of MarkingTreeNode
-        Every node, in the order it was created, so the root is first and the
-        levels follow one another.
-    bool
-        Whether the tree is complete, that is whether the level limit left
-        every node expanded.
+    tuple of int
+        ``fired`` itself.
 
     Raises
     ------
     UnboundedNetError
-        If the net is unbounded and ``refuse_unbounded`` is set.
+        If ``fired`` strictly covers a marking on the path.
     """
-    saved_marking = net.marking
-    is_complete = True
-    try:
-        root = MarkingTreeNode(net.initial_marking, 1)
-        nodes = [root]
-        seen = {root.marking}
-        pending = deque([root])
-        while pending:
-            node = pending.popleft()
-            net.marking = node.marking
-            enabled = sorted(net.enabled_transitions(), key=_natural_key)
-            if not enabled:
-                node._set_label(NodeLabel.DEADLOCK)
-                continue
-            if max_levels is not None and node.level >= max_levels:
-                node._set_label(NodeLabel.TRUNCATED)
-                is_complete = False
-                continue
-            ancestors = node.path_from_root()
-            for transition in enabled:
-                net.marking = node.marking
-                net.fire(transition)
-                successor = net.marking
-                if refuse_unbounded and any(
-                    _covers_strictly(successor, ancestor.marking)
-                    for ancestor in ancestors
-                ):
-                    raise UnboundedNetError(
-                        f'Marking {successor} strictly covers an earlier '
-                        f'marking on the same path, so the net is unbounded '
-                        f'and its reachability tree is infinite'
-                    )
-                child = MarkingTreeNode(
-                    successor, node.level + 1, node, transition
-                )
-                node._add_child(child)
-                nodes.append(child)
-                if successor in seen:
-                    child._set_label(NodeLabel.OLD)
-                else:
-                    seen.add(successor)
-                    pending.append(child)
-    finally:
-        net.marking = saved_marking
-    return tuple(nodes), is_complete
+    if any(_covers_strictly(fired, earlier) for earlier in path):
+        raise UnboundedNetError(
+            f'Marking {fired} strictly covers an earlier marking on the same '
+            f'path, so the net is unbounded and its reachability tree is '
+            f'infinite'
+        )
+    return fired
+
+
+def _keep(
+    fired: tuple[int, ...], path: tuple[tuple[int, ...], ...]
+) -> tuple[int, ...]:
+    """Keep a fired marking as it is.
+
+    The rule the walk is given when ``refuse_unbounded`` is not set, so that
+    an unbounded net is built until the level limit stops it.
+
+    Parameters
+    ----------
+    fired : tuple of int
+        The marking reached by firing.
+    path : tuple of tuple of int
+        The markings from the root to the node that was fired. Not used.
+
+    Returns
+    -------
+    tuple of int
+        ``fired`` itself.
+    """
+    return fired

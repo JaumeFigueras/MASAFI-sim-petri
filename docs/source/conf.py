@@ -4,9 +4,15 @@ For the full list of built-in configuration values, see the documentation:
 https://www.sphinx-doc.org/en/master/usage/configuration.html
 """
 
+from __future__ import annotations
+
 import subprocess
+import typing
 from importlib.metadata import version as _version
 from pathlib import Path
+
+if typing.TYPE_CHECKING:
+    from sphinx.application import Sphinx
 
 
 def _last_commit_date(directory: Path) -> str | None:
@@ -115,6 +121,51 @@ autodoc_default_options = {
 # description would render every parameter type twice.
 autodoc_typehints = 'signature'
 
+
+def _hide_generic_base(
+    app: Sphinx | None,
+    name: str,
+    obj: object,
+    options: object,
+    bases: list[object],
+) -> None:
+    """Remove ``typing.Generic`` from the bases autodoc shows for a class.
+
+    A class with type parameters, ``class MarkingTree[M]:``, inherits
+    ``typing.Generic[M]`` without naming it, and autodoc would print
+    "Bases: Generic" on its API page. The project never writes ``Generic``
+    (see ``CLAUDE.md``), so every such base is the implicit one, and the page
+    should not suggest otherwise. A subclass that fixes the parameter, such as
+    ``MarkingTree[tuple[int, ...]]``, is left as it is, since that base says
+    what the parameter is.
+
+    Handler for the ``autodoc-process-bases`` event, connected in
+    :func:`setup`.
+
+    Parameters
+    ----------
+    app : sphinx.application.Sphinx or None
+        The Sphinx application. Not used.
+    name : str
+        The fully qualified name of the class. Not used.
+    obj : object
+        The class being documented. Not used.
+    options : object
+        The autodoc options of the class. Not used.
+    bases : list
+        The bases autodoc is about to show. Changed in place: every
+        ``Generic`` base is removed, and if nothing is left the list becomes
+        ``[object]``, which is what any other class with no written base
+        shows. An empty list would render as a bare "Bases:".
+    """
+    kept = [
+        base
+        for base in bases
+        if base is not typing.Generic
+        and typing.get_origin(base) is not typing.Generic
+    ]
+    bases[:] = kept or [object]
+
 # -- napoleon ----------------------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/extensions/napoleon.html
 #
@@ -133,3 +184,21 @@ html_theme = 'sphinx_rtd_theme'
 # No ``html_static_path`` or ``templates_path``: the project has no custom
 # static files or templates. git does not track empty directories, so pointing
 # at an empty ``_static`` works locally but warns on a fresh checkout (CI).
+
+
+# -- Event handlers ----------------------------------------------------------
+# https://www.sphinx-doc.org/en/master/extdev/event_callbacks.html
+
+
+def setup(app: Sphinx) -> None:
+    """Connect the event handlers defined in this file.
+
+    Sphinx calls a ``setup`` function found in ``conf.py`` as it does for an
+    extension.
+
+    Parameters
+    ----------
+    app : sphinx.application.Sphinx
+        The Sphinx application.
+    """
+    app.connect('autodoc-process-bases', _hide_generic_base)

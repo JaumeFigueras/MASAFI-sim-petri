@@ -2,16 +2,25 @@
 
 The structure shared by the reachability tree and the coverability tree: the
 nodes, the labels that say why a branch stopped, the queries over a finished
-tree and the drawing of it. What differs between the two is how the tree is
-*built*, and that is left to the subclasses.
+tree and the drawing of it, and the breadth-first walk that builds both. The
+two trees differ in a single rule, which each subclass hands to the walk: what
+a marking just reached by a firing becomes before it goes into the tree.
+
+Both classes here are generic over the type of a marking. The reachability tree
+holds plain markings, ``tuple[int, ...]``, and the coverability tree holds
+markings in which a count may be
+:data:`~masafi_sim_petri.analysis.omega.OMEGA`.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections import deque
+from collections.abc import Callable, Iterable
 from enum import StrEnum
 
+from masafi_sim_petri.analysis.omega import Omega
+from masafi_sim_petri.petri_net.petri_net import PetriNet
 from masafi_sim_petri.petri_net.transition import Transition
 
 
@@ -37,8 +46,11 @@ class NodeLabel(StrEnum):
     a subtree that has been built once, and in a net with a cycle the branch
     would never end. This is what keeps the tree of a bounded net finite.
 
-    ``DEADLOCK`` is a marking enabling no transition. The net has stopped,
-    and the path from the root is a firing sequence that kills it.
+    ``DEADLOCK`` is a marking enabling no transition. The net has stopped.
+    In a reachability tree the path from the root is a firing sequence that
+    kills it. In a coverability tree a dead end may hold ω: it then stands
+    for a family of dead markings, and its path may need the firings that
+    produced ω repeated before the net can follow it.
 
     ``TRUNCATED`` is a node with enabled transitions and a new marking that
     was left unexpanded because the level limit was reached. It is the one
@@ -52,7 +64,7 @@ class NodeLabel(StrEnum):
     TRUNCATED = 'truncated'
 
 
-class MarkingTreeNode:
+class MarkingTreeNode[M: tuple[int | Omega, ...]]:
     """One marking in a marking tree, and how it was reached.
 
     A node is created by the construction that owns it, never on its own: its
@@ -64,9 +76,13 @@ class MarkingTreeNode:
     marking is an *occurrence*, identified by the firing sequence that
     reached it; in the graph it is a *state*, identified by its vector.
 
+    The type parameter ``M`` is the type of the marking, bounded by
+    ``tuple[int | Omega, ...]``: a tuple of counts, in which a count may also
+    be ω in a coverability tree.
+
     Parameters
     ----------
-    marking : tuple of int
+    marking : M
         The marking at this node.
     level : int
         Depth in the tree, counting the root as level one.
@@ -79,21 +95,21 @@ class MarkingTreeNode:
 
     def __init__(
         self,
-        marking: tuple[int, ...],
+        marking: M,
         level: int,
-        parent: MarkingTreeNode | None = None,
+        parent: MarkingTreeNode[M] | None = None,
         incoming_transition: Transition | None = None,
     ) -> None:
-        self._marking: tuple[int, ...] = marking
+        self._marking: M = marking
         self._level: int = level
-        self._parent: MarkingTreeNode | None = parent
+        self._parent: MarkingTreeNode[M] | None = parent
         self._incoming_transition: Transition | None = incoming_transition
-        self._children: list[MarkingTreeNode] = []
+        self._children: list[MarkingTreeNode[M]] = []
         self._label: NodeLabel = NodeLabel.INTERNAL
 
     @property
-    def marking(self) -> tuple[int, ...]:
-        """tuple of int: The marking at this node."""
+    def marking(self) -> M:
+        """M: The marking at this node."""
         return self._marking
 
     @property
@@ -107,7 +123,7 @@ class MarkingTreeNode:
         return self._label
 
     @property
-    def parent(self) -> MarkingTreeNode | None:
+    def parent(self) -> MarkingTreeNode[M] | None:
         """MarkingTreeNode or None: The node this one was reached from."""
         return self._parent
 
@@ -117,7 +133,7 @@ class MarkingTreeNode:
         return self._incoming_transition
 
     @property
-    def children(self) -> tuple[MarkingTreeNode, ...]:
+    def children(self) -> tuple[MarkingTreeNode[M], ...]:
         """tuple of MarkingTreeNode: The successors, left to right.
 
         Ordered by transition name, so the leftmost child is the one reached
@@ -135,7 +151,7 @@ class MarkingTreeNode:
         """bool: Whether this node has no children."""
         return not self._children
 
-    def path_from_root(self) -> tuple[MarkingTreeNode, ...]:
+    def path_from_root(self) -> tuple[MarkingTreeNode[M], ...]:
         """Return the nodes from the root down to this one, inclusive.
 
         Returns
@@ -143,8 +159,8 @@ class MarkingTreeNode:
         tuple of MarkingTreeNode
             The root first, this node last.
         """
-        path: list[MarkingTreeNode] = []
-        node: MarkingTreeNode | None = self
+        path: list[MarkingTreeNode[M]] = []
+        node: MarkingTreeNode[M] | None = self
         while node is not None:
             path.append(node)
             node = node._parent
@@ -158,6 +174,16 @@ class MarkingTreeNode:
         tuple of Transition
             The firing sequence, in the order it was fired. Empty at the
             root.
+
+        Notes
+        -----
+        In a reachability tree this is a firing sequence of the net, and
+        firing it from :math:`M_0` reaches this node's marking. In a
+        coverability tree that holds only until ω first appears on the path.
+        ω stands for as many tokens as wanted, and the path leaves out the
+        repetitions that would produce them: a transition taking two tokens
+        from a place that became ω after one firing appears on the path,
+        though on the net it is not enabled until that firing is repeated.
         """
         return tuple(
             node._incoming_transition
@@ -178,7 +204,7 @@ class MarkingTreeNode:
         """
         self._label = label
 
-    def _add_child(self, child: MarkingTreeNode) -> None:
+    def _add_child(self, child: MarkingTreeNode[M]) -> None:
         """Append a child to this node.
 
         Package internal, for the same reason as :meth:`_set_label`.
@@ -217,17 +243,27 @@ class MarkingTreeNode:
         )
 
 
-class MarkingTree:
+class MarkingTree[M: tuple[int | Omega, ...]]:
     """A finished tree of markings: what it holds and what it can be asked.
 
-    This class is the result, not the construction. A subclass fires the net,
-    decides which node stops a branch and why, and hands the finished nodes
-    over; everything here works on that outcome and is the same whether the
-    markings came from the reachability tree or from the coverability tree.
+    This class is the result, not the construction. A subclass builds its
+    nodes with the walk this module shares, giving it the one rule that makes
+    it the tree it is, and hands the finished nodes over; everything here
+    works on that outcome and is the same whether the markings came from the
+    reachability tree or from the coverability tree.
+
+    The type parameter ``M`` is the type of the markings, as for
+    :class:`MarkingTreeNode`. A subclass fixes it: the reachability tree is a
+    ``MarkingTree[tuple[int, ...]]``.
+
+    There is no query for the deadlocks here. A dead end shown by either tree
+    is a real one, but only the reachability tree shows every reachable
+    marking, so only it can promise every deadlock. The query lives there, and
+    :meth:`nodes_labelled` finds the dead ends of any tree.
 
     Parameters
     ----------
-    nodes : iterable of MarkingTreeNode
+    nodes : iterable of MarkingTreeNode of M
         Every node, in the order it was created. The construction is breadth
         first, so the root comes first and the levels follow one another.
     is_complete : bool
@@ -240,16 +276,16 @@ class MarkingTree:
     """
 
     def __init__(
-        self, nodes: Iterable[MarkingTreeNode], is_complete: bool
+        self, nodes: Iterable[MarkingTreeNode[M]], is_complete: bool
     ) -> None:
-        self._nodes: tuple[MarkingTreeNode, ...] = tuple(nodes)
+        self._nodes: tuple[MarkingTreeNode[M], ...] = tuple(nodes)
         if not self._nodes:
             raise ValueError('A tree has a root, so it has at least one node')
-        self._root: MarkingTreeNode = self._nodes[0]
+        self._root: MarkingTreeNode[M] = self._nodes[0]
         self._is_complete: bool = is_complete
 
     @property
-    def root(self) -> MarkingTreeNode:
+    def root(self) -> MarkingTreeNode[M]:
         """MarkingTreeNode: The node holding the initial marking."""
         return self._root
 
@@ -269,7 +305,7 @@ class MarkingTree:
         """int: The number of levels the tree has, the root counting as one."""
         return max(node.level for node in self._nodes)
 
-    def nodes(self) -> tuple[MarkingTreeNode, ...]:
+    def nodes(self) -> tuple[MarkingTreeNode[M], ...]:
         """Return every node, level by level.
 
         Returns
@@ -279,7 +315,7 @@ class MarkingTree:
         """
         return self._nodes
 
-    def leaves(self) -> tuple[MarkingTreeNode, ...]:
+    def leaves(self) -> tuple[MarkingTreeNode[M], ...]:
         """Return the nodes that were not expanded.
 
         Returns
@@ -289,7 +325,9 @@ class MarkingTree:
         """
         return tuple(node for node in self._nodes if node.is_leaf)
 
-    def nodes_labelled(self, label: NodeLabel) -> tuple[MarkingTreeNode, ...]:
+    def nodes_labelled(
+        self, label: NodeLabel
+    ) -> tuple[MarkingTreeNode[M], ...]:
         """Return every node carrying a given label.
 
         Parameters
@@ -304,28 +342,7 @@ class MarkingTree:
         """
         return tuple(node for node in self._nodes if node.label is label)
 
-    def deadlocks(self) -> tuple[MarkingTreeNode, ...]:
-        """Return the nodes whose marking enables no transition.
-
-        A dead marking reached by several firing sequences appears once,
-        since every later occurrence is labelled :attr:`~NodeLabel.OLD`.
-        Each node's :meth:`~MarkingTreeNode.firing_sequence` is a sequence
-        that kills the net.
-
-        Returns
-        -------
-        tuple of MarkingTreeNode
-            The deadlock nodes, in the order they were created.
-
-        Notes
-        -----
-        These are all the deadlocks of the net only when the tree is
-        complete. Check :attr:`is_complete` before reading a ``()`` as
-        deadlock freedom.
-        """
-        return self.nodes_labelled(NodeLabel.DEADLOCK)
-
-    def truncated_nodes(self) -> tuple[MarkingTreeNode, ...]:
+    def truncated_nodes(self) -> tuple[MarkingTreeNode[M], ...]:
         """Return the nodes left unexpanded by the level limit.
 
         Returns
@@ -336,16 +353,15 @@ class MarkingTree:
         """
         return self.nodes_labelled(NodeLabel.TRUNCATED)
 
-    def markings(self) -> tuple[tuple[int, ...], ...]:
-        """Return the distinct markings in the tree, in order of first sight.
+    def markings(self) -> tuple[M, ...]:
+        """Return the distinct markings held by the nodes, first seen first.
 
         Returns
         -------
-        tuple of tuple of int
-            Each marking once, however many nodes hold it. When the tree is
-            complete this is the reachable set of the net.
+        tuple of M
+            Each marking once, however many nodes hold it.
         """
-        seen: dict[tuple[int, ...], None] = {}
+        seen: dict[M, None] = {}
         for node in self._nodes:
             seen.setdefault(node.marking, None)
         return tuple(seen)
@@ -376,7 +392,7 @@ class MarkingTree:
         return '\n'.join(lines)
 
     def _draw(
-        self, node: MarkingTreeNode, prefix: str, lines: list[str]
+        self, node: MarkingTreeNode[M], prefix: str, lines: list[str]
     ) -> None:
         """Append the drawing of the children of a node to ``lines``.
 
@@ -441,3 +457,166 @@ def _natural_key(transition: Transition) -> tuple[tuple[int, int, str], ...]:
         for run in re.split(r'(\d+)', transition.name)
         if run
     )
+
+
+type _Step = tuple[Transition, tuple[int, ...], tuple[int, ...]]
+
+
+def _read_steps(net: PetriNet) -> tuple[_Step, ...]:
+    """Read what each transition takes and gives, place by place.
+
+    These are the columns of the matrices usually written :math:`Pre` and
+    :math:`Post`: for each place, the weight of the arc from it into the
+    transition, and of the arc from the transition into it, or zero where
+    there is no arc. A net allows at most one arc each way between a place
+    and a transition, so each entry is one weight.
+
+    Parameters
+    ----------
+    net : PetriNet
+        Net to read.
+
+    Returns
+    -------
+    tuple of (Transition, tuple of int, tuple of int)
+        One triple per transition, in natural name order: the transition,
+        what it takes from each place and what it gives to each place, both
+        in the order of :attr:`PetriNet.marking`.
+    """
+    position = {place: index for index, place in enumerate(net.places)}
+    steps: list[_Step] = []
+    for transition in sorted(net.transitions, key=_natural_key):
+        takes = [0] * len(position)
+        gives = [0] * len(position)
+        for arc in net.input_arcs(transition):
+            takes[position[arc.place]] = arc.weight
+        for arc in net.output_arcs(transition):
+            gives[position[arc.place]] = arc.weight
+        steps.append((transition, tuple(takes), tuple(gives)))
+    return tuple(steps)
+
+
+def _is_enabled(
+    marking: tuple[int | Omega, ...], takes: tuple[int, ...]
+) -> bool:
+    """Test whether a marking holds what a transition takes.
+
+    Parameters
+    ----------
+    marking : tuple of int or Omega
+        The marking to test. A place holding ω holds any weight.
+    takes : tuple of int
+        What the transition takes from each place.
+
+    Returns
+    -------
+    bool
+        ``True`` if every place holds at least what is taken from it.
+    """
+    return all(
+        tokens >= weight for tokens, weight in zip(marking, takes, strict=True)
+    )
+
+
+def _fire[M: tuple[int | Omega, ...]](
+    marking: M, takes: tuple[int, ...], gives: tuple[int, ...]
+) -> M:
+    """Return the marking reached by firing an enabled transition.
+
+    Parameters
+    ----------
+    marking : M
+        The marking to fire from. A place holding ω still holds ω after.
+    takes : tuple of int
+        What the transition takes from each place.
+    gives : tuple of int
+        What the transition gives to each place.
+
+    Returns
+    -------
+    M
+        The successor marking. It has the type of ``marking``: plain counts
+        stay plain counts, since what is taken and given is a plain count.
+    """
+    return tuple(
+        tokens - taken + given
+        for tokens, taken, given in zip(marking, takes, gives, strict=True)
+    )
+
+
+def _walk[M: tuple[int | Omega, ...]](
+    net: PetriNet,
+    max_levels: int | None,
+    rule: Callable[[M, tuple[M, ...]], M],
+) -> tuple[tuple[MarkingTreeNode[M], ...], bool]:
+    """Build a marking tree, breadth first, from the initial marking of a net.
+
+    This is the construction both trees share. A node enabling nothing is a
+    ``DEADLOCK``; a node at the level limit is ``TRUNCATED``; any other node
+    is expanded with one child per enabled transition, in natural name order.
+    A child whose marking is already in the tree is ``OLD`` and is not
+    expanded. Deadlock and truncation are decided before ``rule`` is called,
+    so a node at the limit is truncated without its successors being looked
+    at.
+
+    The net is never fired. Its arcs are read once, and the walk fires
+    tuples of its own, because a marking holding ω is not something
+    :attr:`PetriNet.marking` can be set to.
+
+    Parameters
+    ----------
+    net : PetriNet
+        Net to build the tree of. Only its initial marking and its arcs are
+        read.
+    max_levels : int or None
+        The greatest number of levels to build, the root counting as one.
+        ``None`` means no limit.
+    rule : callable
+        What a marking just reached by a firing becomes in the tree. It is
+        called with that marking and with the markings from the root to the
+        node fired, both included, and returns the marking of the new child.
+        It may raise, and the exception is not caught here.
+
+    Returns
+    -------
+    tuple of MarkingTreeNode
+        Every node, in the order it was created, so the root is first and the
+        levels follow one another.
+    bool
+        Whether the tree is complete, that is whether the level limit left
+        every node expanded.
+    """
+    steps = _read_steps(net)
+    root: MarkingTreeNode[M] = MarkingTreeNode(net.initial_marking, 1)
+    nodes = [root]
+    seen = {root.marking}
+    pending = deque([root])
+    is_complete = True
+    while pending:
+        node = pending.popleft()
+        enabled = [
+            (transition, takes, gives)
+            for transition, takes, gives in steps
+            if _is_enabled(node.marking, takes)
+        ]
+        if not enabled:
+            node._set_label(NodeLabel.DEADLOCK)
+            continue
+        if max_levels is not None and node.level >= max_levels:
+            node._set_label(NodeLabel.TRUNCATED)
+            is_complete = False
+            continue
+        path = tuple(ancestor.marking for ancestor in node.path_from_root())
+        for transition, takes, gives in enabled:
+            successor = rule(_fire(node.marking, takes, gives), path)
+            child = MarkingTreeNode(
+                successor, node.level + 1, node, transition
+            )
+            node._add_child(child)
+            nodes.append(child)
+            if successor in seen:
+                child._set_label(NodeLabel.OLD)
+            else:
+                seen.add(successor)
+                pending.append(child)
+    return tuple(nodes), is_complete

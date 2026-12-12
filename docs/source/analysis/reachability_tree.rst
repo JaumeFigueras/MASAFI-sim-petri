@@ -89,7 +89,7 @@ once. Some presentations compare only against the ancestors, which gives a
 larger tree with the same set of markings at its leaves.
 
 **Old beats deadlock.** A dead marking reached down two branches is a deadlock
-the first time and old the second, so :meth:`~MarkingTree.deadlocks`
+the first time and old the second, so :meth:`~.ReachabilityTree.deadlocks`
 reports each dead marking once rather than once per sequence that reaches it.
 
 .. doctest::
@@ -117,6 +117,10 @@ graph, and it is the reason the tree is worth having: in the tree a marking is
 an *occurrence*, identified by the path that reached it, and the path is the
 part you want when you are explaining why the net does something. In the graph
 it is a *state*, identified by its vector, and the paths are gone.
+
+:func:`len` counts the occurrences, and :meth:`~.ReachabilityTree.markings`
+lists each marking once. Every node of a reachability tree holds a marking the
+net reaches, so on a complete tree that list is the reachable set.
 
 .. doctest::
 
@@ -192,7 +196,7 @@ much as to an unbounded one:
 A truncated tree is still a tree, but it is not *the* tree, and
 :attr:`~MarkingTree.is_complete` is what tells the two apart. Read it
 before drawing a conclusion from anything the tree does not contain — an empty
-:meth:`~MarkingTree.deadlocks` on an incomplete tree is not deadlock
+:meth:`~.ReachabilityTree.deadlocks` on an incomplete tree is not deadlock
 freedom, only the absence of a deadlock in the part that was built.
 
 .. doctest::
@@ -215,26 +219,47 @@ unbounded net would build for ever.
 Two classes, and why
 --------------------
 
-The construction above is one of two that will produce a tree of markings: the
-coverability tree builds another, from the same net, by the same breadth-first
-walk, and stops its branches for reasons of its own. Everything that is not the
-construction — a node with its marking, level, parent and label, and a finished
-tree with its nodes, its leaves, its deadlocks and its drawing — is therefore
-shared, and lives in
-:mod:`~masafi_sim_petri.analysis.marking_tree` as :class:`MarkingTreeNode`,
-:class:`MarkingTree` and :class:`NodeLabel`.
+The construction above is one of two that produce a tree of markings: the
+:doc:`coverability tree <coverability_tree>` builds another, from the same net.
+The two differ in a single rule, what a marking just reached by a firing
+becomes before it goes into the tree. The reachability tree keeps it as it is,
+or refuses it when it strictly covers an earlier marking on its path; the
+coverability tree turns the places that grew into ω. Everything else is shared,
+and lives in :mod:`~masafi_sim_petri.analysis.marking_tree`: the breadth-first
+walk that expands, labels and truncates the nodes, a node with its marking,
+level, parent and label as :class:`MarkingTreeNode`, a finished tree with its
+nodes, its leaves, its markings and its drawing as :class:`MarkingTree`, and
+:class:`NodeLabel`. :exc:`UnboundedNetError` is shared too, since it is a fact
+about the net rather than about either tree.
 
-:class:`~masafi_sim_petri.analysis.reachability_tree.ReachabilityTree` is a
-:class:`MarkingTree` that knows how to fill itself from a net. It adds a
-constructor and nothing else: every query on the page above is inherited, and
-the coverability tree will inherit the same ones. :exc:`UnboundedNetError` is
-shared too, since it is a fact about the net rather than about either tree.
+The walk never fires the net. It reads once what each transition takes from
+each place and gives to it, and fires tuples of its own, because a marking of
+the coverability tree may hold ω, which
+:attr:`PetriNet.marking <.PetriNet.marking>` cannot be set to. Building
+either tree leaves the net exactly as it was, so a net being simulated
+elsewhere is not disturbed.
+
+The two trees do not hold the same kind of marking. Every node of a
+reachability tree holds a marking the net reaches, a ``tuple[int, ...]`` like
+:attr:`PetriNet.marking <.PetriNet.marking>`. A node of a coverability tree may
+hold ω, so its markings are ``tuple[int | Omega, ...]``. The shared classes are
+therefore generic over the type of the marking, and each tree fixes it:
+:class:`~.ReachabilityTree` is a ``MarkingTree[tuple[int, ...]]`` that knows
+how to fill itself from a net.
+
+It adds one query of its own, :meth:`~.ReachabilityTree.deadlocks`, and that
+one is not shared because the coverability tree cannot answer it. A dead end
+that the coverability tree shows is a real one, but the tree can also *hide*
+one: a dead marking that is reachable but lies under a node holding ω never
+appears in it. A ``deadlocks()`` there would promise every deadlock and could
+miss one. The dead ends of any tree are still found with
+:meth:`~MarkingTree.nodes_labelled`.
 
 Full API
 --------
 
 Every class and method, with its parameters and the exceptions it raises, is in
-the API reference: the construction in
+the API reference: the construction and the deadlocks in
 :doc:`reachability_tree </api/masafi_sim_petri.analysis.reachability_tree>`,
-the nodes, labels and queries in
+the nodes, labels and shared queries in
 :doc:`marking_tree </api/masafi_sim_petri.analysis.marking_tree>`.

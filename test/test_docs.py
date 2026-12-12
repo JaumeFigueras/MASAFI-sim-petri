@@ -88,3 +88,75 @@ def test_last_commit_substitution_holds_the_date(conf: ModuleType) -> None:
     """``|last_commit|`` is defined for every page with the date of ``HEAD``."""
     date = conf._last_commit_date(REPOSITORY)
     assert f".. |last_commit| replace:: {date}" in conf.rst_epilog
+
+
+class Box[T]:
+    """A class with a type parameter, as the analysis package writes them."""
+
+
+class IntBox(Box[int]):
+    """A subclass that fixes the type parameter."""
+
+
+class NamedBox[T](str):
+    """A class with a type parameter and an explicit base."""
+
+
+class TestHideGenericBase:
+    """``_hide_generic_base`` drops the base Python adds for type parameters.
+
+    A class written ``class Box[T]:`` inherits ``typing.Generic[T]`` without
+    naming it, and autodoc would show it on the API page as "Bases: Generic".
+    The project never writes ``Generic`` itself, so the page should not
+    suggest it does.
+    """
+
+    def test_a_class_with_type_parameters_shows_object(
+        self, conf: ModuleType
+    ) -> None:
+        """With nothing else to show, the base is ``object``, as for any class.
+
+        An empty list would render as a bare "Bases:".
+        """
+        bases = list(Box.__orig_bases__)
+        conf._hide_generic_base(None, "Box", Box, None, bases)
+        assert bases == [object]
+
+    def test_an_explicit_base_is_kept(self, conf: ModuleType) -> None:
+        """Only the added ``Generic`` goes; the base that was written stays."""
+        bases = list(NamedBox.__orig_bases__)
+        conf._hide_generic_base(None, "NamedBox", NamedBox, None, bases)
+        assert bases == [str]
+
+    def test_a_subclass_of_a_generic_class_is_untouched(
+        self, conf: ModuleType
+    ) -> None:
+        """``IntBox`` shows ``Box[int]``, which says what the parameter is."""
+        bases = list(IntBox.__orig_bases__)
+        conf._hide_generic_base(None, "IntBox", IntBox, None, bases)
+        assert bases == [Box[int]]
+
+    def test_a_plain_class_is_untouched(self, conf: ModuleType) -> None:
+        """A class without type parameters keeps the bases it has."""
+        bases = [ValueError]
+        conf._hide_generic_base(None, "Error", ValueError, None, bases)
+        assert bases == [ValueError]
+
+    def test_is_connected_to_autodoc(self, conf: ModuleType) -> None:
+        """Sphinx calls ``setup`` from ``conf.py``, which connects the hook."""
+
+        class RecordingApp:
+            """Stands in for the Sphinx application, recording ``connect``."""
+
+            def __init__(self) -> None:
+                self.connected: list[tuple[str, object]] = []
+
+            def connect(self, event: str, callback: object) -> None:
+                """Record the event and the callback."""
+                self.connected.append((event, callback))
+
+        app = RecordingApp()
+        conf.setup(app)
+        assert app.connected == [
+            ("autodoc-process-bases", conf._hide_generic_base)
+        ]

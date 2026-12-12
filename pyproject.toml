@@ -7,7 +7,7 @@ name = "masafi-sim-petri"
 version = "0.1.0"
 description = "Petri Nets for discrete event simulation"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [

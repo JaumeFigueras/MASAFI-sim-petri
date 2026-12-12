@@ -28,6 +28,22 @@ def test_version_is_resolved_from_installed_metadata() -> None:
     assert masafi_sim_petri.__version__ != "0.0.0"
 
 
+def test_python_3_12_is_the_minimum() -> None:
+    """The distribution declares Python 3.12 as its minimum.
+
+    The code is written for 3.12: generic classes use the type parameter
+    syntax of PEP 695 (``class MarkingTree[M]: ...``) rather than
+    ``TypeVar`` and ``Generic``, and that syntax is a ``SyntaxError`` on 3.11.
+    A lower declared minimum would let pip install the package on an
+    interpreter that cannot import it.
+    """
+    requires_python = distribution('masafi-sim-petri').metadata[
+        'Requires-Python'
+    ]
+
+    assert requires_python == '>=3.12'
+
+
 @pytest.mark.parametrize(
     "subpackage", ["petri_net", "analysis", "simulation"]
 )

@@ -17,3 +17,4 @@ practice.
    boundedness
    conservation
    reachability_tree
+   coverability_tree

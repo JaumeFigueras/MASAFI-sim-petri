@@ -239,16 +239,19 @@ What it is not
 **It is not the coverability graph.** Deciding boundedness needs the covering
 rule, but not the acceleration step that replaces a pumped place by
 :math:`\omega`, and not the graph that step builds. That is why this analysis
-can exist before ``coverability.py`` does, and why none of the decisions that
-module still owes — how :math:`\omega` is represented, which acceleration
-variant is the default — had to be taken to write it. What it costs is that a
+came before the :doc:`coverability tree <coverability_tree>`, and why it
+needed none of the decisions the tree did — how :math:`\omega` is
+represented, which acceleration rule to follow. What it costs is that a
 bounded net is explored in full, with no :math:`\omega` to collapse a family
-of markings into one node.
+of markings into one node. When the tree is wanted anyway, it gives the same
+answer:
+:meth:`CoverabilityTree.is_bounded <.CoverabilityTree.is_bounded>`.
 
 **A ``True`` carries no bound.** :func:`is_bounded` says that some :math:`k`
-exists, not which. The smallest one can be looked for with
-:func:`is_k_bounded` afterwards, once it is known that the question has an
-answer.
+exists, not which. The coverability tree gives it:
+:meth:`CoverabilityTree.bounds <.CoverabilityTree.bounds>` returns the bound
+of every place, and the largest of them is the smallest :math:`k` for which
+:func:`is_k_bounded` holds.
 
 **It is not cheap.** Boundedness is EXPSPACE-hard for P/T nets (Lipton), with
 a matching upper bound (Rackoff). Termination is a guarantee that the answer

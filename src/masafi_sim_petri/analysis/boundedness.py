@@ -208,9 +208,9 @@ def is_bounded(net: PetriNet) -> bool:
     boundedness needs the covering rule, but not the acceleration step that
     replaces a pumped place by :math:`\\omega`, and not the graph that step
     produces. The price is that a bounded net is explored in full, and that
-    the answer is a bare ``True`` with no bound attached: the smallest
-    :math:`k` is not reported, and can be searched for with
-    :func:`is_k_bounded` once boundedness is known.
+    the answer is a bare ``True`` with no bound attached. The bound of each
+    place, and so the smallest :math:`k`, comes from
+    :meth:`CoverabilityTree.bounds <.CoverabilityTree.bounds>`.
 
     Boundedness is EXPSPACE-hard for P/T nets (Lipton), with a matching upper
     bound (Rackoff), so terminating is a guarantee about the answer arriving,
@@ -263,6 +263,8 @@ def is_bounded(net: PetriNet) -> bool:
     See Also
     --------
     is_k_bounded : The question when the bound is known in advance.
+    masafi_sim_petri.analysis.coverability_tree.CoverabilityTree.is_bounded
+        The same question, read off a coverability tree once it is built.
     """
     saved_marking = net.marking
     try:
