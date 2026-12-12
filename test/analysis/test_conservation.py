@@ -5,34 +5,8 @@ shapes that balance, the shapes that do not, the degenerate nets, and the fact
 that the answer is read off the structure rather than off any marking.
 """
 
-import pytest
-
 from masafi_sim_petri.analysis import is_k_bounded, is_strictly_conservative
 from masafi_sim_petri.petri_net import Arc, PetriNet, Place, Transition
-
-
-@pytest.fixture
-def cycle_net() -> PetriNet:
-    """Return a net in which a single token goes round a cycle.
-
-    The net is ``idle -> start -> busy -> stop -> idle``, with one token in
-    ``idle``. Every transition takes one token and gives one back.
-
-    Returns
-    -------
-    PetriNet
-        A net with two places, two transitions and four arcs.
-    """
-    net = PetriNet()
-    idle = net.add_place(Place('idle', initial_marking=1))
-    busy = net.add_place(Place('busy'))
-    start = net.add_transition(Transition('start'))
-    stop = net.add_transition(Transition('stop'))
-    net.add_arc(Arc(idle, start))
-    net.add_arc(Arc(start, busy))
-    net.add_arc(Arc(busy, stop))
-    net.add_arc(Arc(stop, idle))
-    return net
 
 
 class TestConservativeNets:
@@ -170,7 +144,7 @@ class TestTheNetIsLeftAlone:
 
     def test_the_marking_is_untouched(self, cycle_net: PetriNet) -> None:
         """No transition is fired, so the current marking cannot move."""
-        cycle_net.fire(cycle_net.transition('start'))
+        cycle_net.fire(cycle_net.transition('t1'))
         marking = cycle_net.marking
         assert is_strictly_conservative(cycle_net) is True
         assert cycle_net.marking == marking

@@ -261,6 +261,11 @@ class MarkingTree[M: tuple[int | Omega, ...]]:
     marking, so only it can promise every deadlock. The query lives there, and
     :meth:`nodes_labelled` finds the dead ends of any tree.
 
+    What a tree holds can always be read, but a question about the net needs
+    the whole tree. A query a subclass adds about the net, such as
+    :meth:`~.ReachabilityTree.deadlocks`, raises :exc:`ValueError` when
+    :attr:`is_complete` is ``False``.
+
     Parameters
     ----------
     nodes : iterable of MarkingTreeNode of M
@@ -296,7 +301,8 @@ class MarkingTree[M: tuple[int | Omega, ...]]:
         ``False`` when some node was left unexpanded because the level limit
         was reached, which means the net has markings this tree does not
         show. The nodes in question are the ones :meth:`truncated_nodes`
-        returns.
+        returns, and a query about the net raises :exc:`ValueError` rather
+        than answer from the part that was built.
         """
         return self._is_complete
 
@@ -365,6 +371,27 @@ class MarkingTree[M: tuple[int | Omega, ...]]:
         for node in self._nodes:
             seen.setdefault(node.marking, None)
         return tuple(seen)
+
+    def _require_complete(self) -> None:
+        """Refuse a query about the net on a tree the level limit cut short.
+
+        Called by every query about the net, on either tree, before it reads
+        a node. A truncated tree misses markings, so an answer read off it
+        could be wrong without saying so.
+
+        The refusal does not depend on the query or on what the tree already
+        shows, so whether the tree is complete is the one thing to check
+        before asking.
+
+        Raises
+        ------
+        ValueError
+            If the tree is not complete.
+        """
+        if not self._is_complete:
+            raise ValueError(
+                'A truncated tree answers no query; drop max_levels'
+            )
 
     def __len__(self) -> int:
         """Return the number of nodes in the tree.

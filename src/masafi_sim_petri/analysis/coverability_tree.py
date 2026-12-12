@@ -385,26 +385,6 @@ class CoverabilityTree(MarkingTree[tuple[int | Omega, ...]]):
             if transition not in fired
         )
 
-    def _require_complete(self) -> None:
-        """Refuse a query on a tree that the level limit cut short.
-
-        Called by every query about the net before it reads a node. A
-        truncated tree misses markings, so an answer read off it could be
-        wrong without saying so.
-        The refusal does not depend on the query or on what the tree already
-        shows, so whether the tree is complete is the one thing to check
-        before asking.
-
-        Raises
-        ------
-        ValueError
-            If the tree is not complete.
-        """
-        if not self.is_complete:
-            raise ValueError(
-                'A truncated tree answers no query; drop max_levels'
-            )
-
 
 def _accelerate(
     fired: tuple[int | Omega, ...],

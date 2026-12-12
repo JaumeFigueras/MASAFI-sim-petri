@@ -39,7 +39,8 @@ class ReachabilityTree(MarkingTree[tuple[int, ...]]):
     :attr:`PetriNet.marking <masafi_sim_petri.petri_net.petri_net.PetriNet.marking>`.
     That is also why :meth:`deadlocks` is asked here and nowhere else: a
     complete reachability tree shows every reachable marking, so it shows
-    every deadlock.
+    every deadlock. A tree cut short by ``max_levels`` does not, and the
+    query raises :exc:`ValueError` instead.
 
     Parameters
     ----------
@@ -141,15 +142,43 @@ class ReachabilityTree(MarkingTree[tuple[int, ...]]):
         Returns
         -------
         tuple of MarkingTreeNode
-            The deadlock nodes, in the order they were created.
+            The deadlock nodes, in the order they were created. Empty when
+            the net has no deadlock.
 
-        Notes
-        -----
-        These are all the deadlocks of the net only when the tree is
-        complete. Check
-        :attr:`~masafi_sim_petri.analysis.marking_tree.MarkingTree.is_complete`
-        before reading a ``()`` as deadlock freedom.
+        Raises
+        ------
+        ValueError
+            If the tree was cut short by ``max_levels``. A deadlock can lie
+            below the cut, so ``()`` would not mean deadlock freedom, and a
+            list of the dead ends found might not be the whole list. Those
+            dead ends are still the nodes
+            :meth:`~.MarkingTree.nodes_labelled` returns for
+            ``NodeLabel.DEADLOCK``.
+
+        Examples
+        --------
+        One firing moves the token to ``p2``, where nothing is enabled:
+
+        >>> from masafi_sim_petri import Arc, PetriNet, Place, Transition
+        >>> from masafi_sim_petri.analysis import ReachabilityTree
+        >>> net = PetriNet()
+        >>> p1 = net.add_place(Place('p1', initial_marking=1))
+        >>> p2 = net.add_place(Place('p2'))
+        >>> t1 = net.add_transition(Transition('t1'))
+        >>> _ = net.add_arc(Arc(p1, t1))
+        >>> _ = net.add_arc(Arc(t1, p2))
+        >>> [node.marking for node in ReachabilityTree(net).deadlocks()]
+        [(0, 1)]
+
+        Cut at one level, the tree stops before that marking and does not
+        answer:
+
+        >>> ReachabilityTree(net, max_levels=1).deadlocks()
+        Traceback (most recent call last):
+            ...
+        ValueError: A truncated tree answers no query; drop max_levels
         """
+        self._require_complete()
         return self.nodes_labelled(NodeLabel.DEADLOCK)
 
     def markings(self) -> tuple[tuple[int, ...], ...]:

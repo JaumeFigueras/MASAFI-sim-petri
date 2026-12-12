@@ -194,10 +194,12 @@ much as to an unbounded one:
        └── produce -> (1, 2) [truncated]
 
 A truncated tree is still a tree, but it is not *the* tree, and
-:attr:`~MarkingTree.is_complete` is what tells the two apart. Read it
-before drawing a conclusion from anything the tree does not contain — an empty
-:meth:`~.ReachabilityTree.deadlocks` on an incomplete tree is not deadlock
-freedom, only the absence of a deadlock in the part that was built.
+:attr:`~MarkingTree.is_complete` is what tells the two apart. What the tree
+holds — its nodes, its leaves, its markings — can be read as it stands, since
+it describes the part that was built. A question about the net cannot be
+answered from that part, so :meth:`~.ReachabilityTree.deadlocks` raises
+:exc:`ValueError` on a truncated tree: an empty answer would read as deadlock
+freedom, when it only means that no deadlock lies above the cut.
 
 .. doctest::
 
@@ -205,6 +207,36 @@ freedom, only the absence of a deadlock in the part that was built.
    False
    >>> [node.marking for node in tree.truncated_nodes()]
    [(1, 2)]
+   >>> tree.deadlocks()
+   Traceback (most recent call last):
+       ...
+   ValueError: A truncated tree answers no query; drop max_levels
+
+The query refuses even when the tree has found a dead end, because what it
+found need not be the whole list. Give the producer a way to stop: every
+marking with ``running`` empty is then dead, one for each number of tokens left
+in ``buffer``. Cut at three levels, the tree has found two of them, and
+:meth:`~MarkingTree.nodes_labelled` shows them:
+
+.. doctest::
+
+   >>> stopped = net.add_place(Place('stopped'))
+   >>> stop = net.add_transition(Transition('stop'))
+   >>> _ = net.add_arc(Arc(running, stop))
+   >>> _ = net.add_arc(Arc(stop, stopped))
+   >>> tree = ReachabilityTree(net, refuse_unbounded=False, max_levels=3)
+   >>> print(tree)
+   (1, 0, 0)
+   ├── produce -> (1, 1, 0)
+   │   ├── produce -> (1, 2, 0) [truncated]
+   │   └── stop -> (0, 1, 1) [deadlock]
+   └── stop -> (0, 0, 1) [deadlock]
+   >>> [node.marking for node in tree.nodes_labelled(NodeLabel.DEADLOCK)]
+   [(0, 0, 1), (0, 1, 1)]
+
+Dropping ``max_levels`` is the way to an answer when the net is bounded. This
+net is not, so without the limit the tree is refused: its reachability tree has
+no finite list of deadlocks to give.
 
 Dropping the refusal without giving a limit is rejected: with neither, an
 unbounded net would build for ever.

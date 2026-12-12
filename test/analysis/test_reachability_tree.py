@@ -241,6 +241,58 @@ class TestTheLevelLimit:
             ReachabilityTree(choice_net, max_levels=0)
 
 
+class TestDeadlocksNeedACompleteTree:
+    """A truncated tree does not say which deadlocks the net has.
+
+    The same rule as for the queries of the coverability tree: a tree cut
+    short by ``max_levels`` answers no question about the net, whatever it
+    already shows. The dead ends it did find are still its nodes labelled
+    ``DEADLOCK``.
+    """
+
+    def test_a_deadlock_below_the_cut_would_be_missed(self) -> None:
+        """``()`` here would read as deadlock freedom, and it is not.
+
+        ``t1`` then ``t2`` move the token along a chain, and the net dies at
+        ``(0, 0, 1)``, one level below the cut.
+        """
+        net = PetriNet()
+        p1 = net.add_place(Place('p1', initial_marking=1))
+        p2 = net.add_place(Place('p2'))
+        p3 = net.add_place(Place('p3'))
+        t1 = net.add_transition(Transition('t1'))
+        t2 = net.add_transition(Transition('t2'))
+        for arc in (Arc(p1, t1), Arc(t1, p2), Arc(p2, t2), Arc(t2, p3)):
+            net.add_arc(arc)
+        tree = ReachabilityTree(net, max_levels=2)
+        assert tree.nodes_labelled(NodeLabel.DEADLOCK) == ()
+        with pytest.raises(ValueError):
+            tree.deadlocks()
+
+    def test_it_raises_even_when_a_deadlock_was_found(
+        self, choice_net: PetriNet
+    ) -> None:
+        """The dead end found is real, but the list may not be whole.
+
+        Cut at two levels, ``(0, 0, 1)`` is already a dead end, and
+        ``(0, 1, 0)`` is left unexpanded. The tree still raises, and the dead
+        end stays visible through its label.
+        """
+        tree = ReachabilityTree(choice_net, max_levels=2)
+        with pytest.raises(ValueError):
+            tree.deadlocks()
+        assert [
+            node.marking for node in tree.nodes_labelled(NodeLabel.DEADLOCK)
+        ] == [(0, 0, 1)]
+
+    def test_a_limit_that_cuts_nothing_does_not_stop_the_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """What matters is whether the tree is complete, not ``max_levels``."""
+        tree = ReachabilityTree(choice_net, max_levels=10)
+        assert [node.marking for node in tree.deadlocks()] == [(0, 0, 1)]
+
+
 class TestUnboundedNets:
     """A net whose tree is infinite."""
 

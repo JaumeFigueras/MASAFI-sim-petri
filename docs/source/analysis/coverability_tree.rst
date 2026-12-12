@@ -373,8 +373,9 @@ net is its root alone, and nothing in it says that ``p2`` grows:
 The refusal is the same for every query and does not look at what the tree
 already shows. Once ω has appeared, ``False`` would be a sound answer, but the
 tree raises all the same: whether it is complete is then the one thing to check
-before asking. The coverability tree always ends, so ``max_levels`` is never
-needed to get a complete one.
+before asking. :meth:`~.ReachabilityTree.deadlocks` refuses a truncated
+reachability tree in the same way. The coverability tree always ends, so
+``max_levels`` is never needed to get a complete one.
 
 A producer that must wait for a free slot is bounded, and
 :func:`~masafi_sim_petri.analysis.boundedness.is_bounded` agrees:

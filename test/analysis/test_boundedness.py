@@ -12,30 +12,6 @@ from masafi_sim_petri.petri_net import Arc, PetriNet, Place, Transition
 
 
 @pytest.fixture
-def cycle_net() -> PetriNet:
-    """Return a net in which a single token goes round a cycle.
-
-    The net is ``idle -> start -> busy -> stop -> idle``, with one token in
-    ``idle``. It is safe: the token is in exactly one of the two places.
-
-    Returns
-    -------
-    PetriNet
-        A net with two places, two transitions and four arcs.
-    """
-    net = PetriNet()
-    idle = net.add_place(Place('idle', initial_marking=1))
-    busy = net.add_place(Place('busy'))
-    start = net.add_transition(Transition('start'))
-    stop = net.add_transition(Transition('stop'))
-    net.add_arc(Arc(idle, start))
-    net.add_arc(Arc(start, busy))
-    net.add_arc(Arc(busy, stop))
-    net.add_arc(Arc(stop, idle))
-    return net
-
-
-@pytest.fixture
 def queue_net() -> PetriNet:
     """Return a net whose exact bound is two.
 
@@ -54,29 +30,6 @@ def queue_net() -> PetriNet:
     serve = net.add_transition(Transition('serve'))
     net.add_arc(Arc(waiting, serve))
     net.add_arc(Arc(serve, served))
-    return net
-
-
-@pytest.fixture
-def unbounded_net() -> PetriNet:
-    """Return a net with an unbounded place.
-
-    ``produce`` borrows the token of ``running`` and gives it back, so it is
-    enabled for ever, and every firing adds one token to ``buffer``. The
-    reachable set is infinite.
-
-    Returns
-    -------
-    PetriNet
-        A net with two places, one transition and three arcs.
-    """
-    net = PetriNet()
-    running = net.add_place(Place('running', initial_marking=1))
-    buffer = net.add_place(Place('buffer'))
-    produce = net.add_transition(Transition('produce'))
-    net.add_arc(Arc(running, produce))
-    net.add_arc(Arc(produce, running))
-    net.add_arc(Arc(produce, buffer))
     return net
 
 
@@ -181,7 +134,7 @@ class TestTheNetIsLeftAlone:
         self, cycle_net: PetriNet
     ) -> None:
         """A search that runs to exhaustion restores the marking."""
-        cycle_net.fire(cycle_net.transition('start'))
+        cycle_net.fire(cycle_net.transition('t1'))
         marking = cycle_net.marking
         assert is_safe(cycle_net) is True
         assert cycle_net.marking == marking
@@ -340,7 +293,7 @@ class TestIsBoundedLeavesTheNetAlone:
         self, cycle_net: PetriNet
     ) -> None:
         """A search that runs to exhaustion restores the marking."""
-        cycle_net.fire(cycle_net.transition('start'))
+        cycle_net.fire(cycle_net.transition('t1'))
         marking = cycle_net.marking
         assert is_bounded(cycle_net) is True
         assert cycle_net.marking == marking

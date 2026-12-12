@@ -1,8 +1,9 @@
-"""Nets shared by the tests of the marking trees.
+"""Nets shared by the analysis tests.
 
 The reachability tree and the coverability tree are built from the same nets,
-and on a bounded net they must agree node for node. The nets live here so both
-test modules draw them from one place.
+and on a bounded net they must agree node for node. The boundedness and
+conservation tests use some of the same nets. They live here so that every
+test module draws them from one place.
 """
 
 from collections.abc import Callable
@@ -43,7 +44,10 @@ def _choice_net() -> PetriNet:
 def _cycle_net() -> PetriNet:
     """Return a net in which one token goes round a cycle for ever.
 
-    Nothing ever dies: the tree ends on a single old node.
+    The net is ``idle -> t1 -> busy -> t2 -> idle``, with one token in
+    ``idle``. Every transition takes one token and gives one back, so the
+    net is safe: the token is in exactly one of the two places. Nothing ever
+    dies, and the tree ends on a single old node.
 
     Returns
     -------
@@ -196,6 +200,18 @@ def choice_net() -> PetriNet:
         The net described in :func:`_choice_net`.
     """
     return _choice_net()
+
+
+@pytest.fixture
+def cycle_net() -> PetriNet:
+    """Return a net in which one token goes round a cycle for ever.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_cycle_net`.
+    """
+    return _cycle_net()
 
 
 @pytest.fixture
