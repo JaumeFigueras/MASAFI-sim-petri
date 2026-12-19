@@ -22,6 +22,7 @@ from masafi_sim_petri.analysis.marking_tree import (
     UnboundedNetError,
 )
 from masafi_sim_petri.analysis.omega import OMEGA, Omega
+from masafi_sim_petri.analysis.reachability_graph import ReachabilityGraph
 from masafi_sim_petri.analysis.reachability_tree import ReachabilityTree
 
 __all__: list[str] = [
@@ -33,6 +34,7 @@ __all__: list[str] = [
     'NodeLabel',
     'OMEGA',
     'Omega',
+    'ReachabilityGraph',
     'ReachabilityTree',
     'UnboundedNetError',
     'is_bounded',
