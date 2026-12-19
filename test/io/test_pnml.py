@@ -243,6 +243,35 @@ class TestReadingForeignDocuments:
 
         assert net.place('p1').name == 'p1'
 
+    def test_a_name_whose_graphics_come_first_is_read(self) -> None:
+        """A label may hold its graphics before its text.
+
+        The grammar interleaves a label's ``text`` and ``graphics``, so an
+        editor may write the offset of the name first.
+        """
+        net = from_pnml(
+            document(
+                '<place id="p1"><name>'
+                '<graphics><offset x="0" y="-10"/></graphics>'
+                '<text>waiting</text>'
+                '</name></place>'
+            )
+        )
+
+        assert net.place('waiting').name == 'waiting'
+
+    def test_the_id_is_used_when_the_name_has_no_text(self) -> None:
+        """A name label holding no text gives no name, so the id wins."""
+        net = from_pnml(
+            document(
+                '<place id="p1"><name>'
+                '<graphics><offset x="0" y="-10"/></graphics>'
+                '</name></place>'
+            )
+        )
+
+        assert net.place('p1').name == 'p1'
+
     def test_arcs_refer_to_ids_not_names(self) -> None:
         """The id is the reference even when the name differs from it."""
         net = from_pnml(

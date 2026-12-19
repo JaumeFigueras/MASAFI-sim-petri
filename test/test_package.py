@@ -1,11 +1,15 @@
 """Tests for the :mod:`masafi_sim_petri` package layout and metadata."""
 
 import importlib
+import tomllib
 from importlib.metadata import distribution
+from pathlib import Path
 
 import pytest
 
 import masafi_sim_petri
+
+PYPROJECT: Path = Path(__file__).parents[1] / 'pyproject.toml'
 
 
 def test_package_is_importable() -> None:
@@ -42,6 +46,23 @@ def test_python_3_12_is_the_minimum() -> None:
     ]
 
     assert requires_python == '>=3.12'
+
+
+def test_coverage_measures_branches() -> None:
+    """Coverage counts the branches taken, not only the lines run.
+
+    The project's rule is that the tests cover every line and every branch
+    of new code. A line can run while one way out of its ``if`` or ``for``
+    is never taken, and only branch measurement shows that. Switching it on
+    in ``pyproject.toml`` makes every coverage run check both: ``make
+    test-cov`` and a plain ``pytest --cov`` alike.
+    """
+    with PYPROJECT.open('rb') as file:
+        settings = tomllib.load(file)
+
+    coverage_run = settings['tool']['coverage'].get('run', {})
+
+    assert coverage_run.get('branch') is True
 
 
 @pytest.mark.parametrize(
