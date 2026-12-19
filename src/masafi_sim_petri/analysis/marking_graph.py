@@ -96,9 +96,16 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
     are the children of that one node. The graph has one edge fewer than
     the tree has nodes, and keeps parallel edges and self-loops.
 
+    Each marking keeps the label of the one node the tree expanded it at.
+    A dead marking and a marking the level limit cut off both have no
+    outgoing edge, and only the label tells them apart, so a drawing can
+    show them differently. No marking is old: every old node has become an
+    edge.
+
     This class holds what every marking graph holds and asks nothing about
     the net. A graph built from a tree cut short by ``max_levels`` is not
-    complete: the markings left unexpanded have no outgoing edges.
+    complete, and its cut-off markings are the ones
+    :meth:`truncated_markings` returns.
 
     The type parameter ``M`` is the type of the markings, as for
     :class:`~masafi_sim_petri.analysis.marking_tree.MarkingTree`.
@@ -147,10 +154,29 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
     >>> len(tree), len(graph)
     (3, 2)
 
-    Cut at one level, the tree is the root alone, left unexpanded:
+    A choice: ``t1`` moves the token to ``p2``, from where ``t3`` brings it
+    back, and ``t2`` moves it to ``p3``, where nothing is enabled. Cut at two
+    levels, neither ``(0, 1, 0)`` nor ``(0, 0, 1)`` has an outgoing edge,
+    and the labels say why:
 
-    >>> MarkingGraph(ReachabilityTree(net, max_levels=1)).is_complete
+    >>> from masafi_sim_petri.analysis import NodeLabel
+    >>> net = PetriNet()
+    >>> p1 = net.add_place(Place('p1', initial_marking=1))
+    >>> p2 = net.add_place(Place('p2'))
+    >>> p3 = net.add_place(Place('p3'))
+    >>> t1, t2, t3 = [
+    ...     net.add_transition(Transition(f't{i}')) for i in (1, 2, 3)
+    ... ]
+    >>> for arc in (Arc(p1, t1), Arc(t1, p2), Arc(p1, t2), Arc(t2, p3),
+    ...             Arc(p2, t3), Arc(t3, p1)):
+    ...     _ = net.add_arc(arc)
+    >>> graph = MarkingGraph(ReachabilityTree(net, max_levels=2))
+    >>> graph.is_complete
     False
+    >>> graph.truncated_markings()
+    ((0, 1, 0),)
+    >>> graph.markings_labelled(NodeLabel.DEADLOCK)
+    ((0, 0, 1),)
     """
 
     def __init__(self, tree: MarkingTree[M]) -> None:
@@ -159,9 +185,11 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
                 'A marking graph is built from a marking tree, got '
                 f'{type(tree).__name__}'
             )
-        nodes = tree.nodes()
+        labels: dict[M, NodeLabel] = {}
         edges: list[MarkingGraphEdge[M]] = []
-        for node in nodes:
+        for node in tree.nodes():
+            if node.label is not NodeLabel.OLD:
+                labels[node.marking] = node.label
             parent = node.parent
             transition = node.incoming_transition
             if parent is None or transition is None:
@@ -170,9 +198,8 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
                 MarkingGraphEdge(parent.marking, transition, node.marking)
             )
         self._initial_marking: M = tree.root.marking
-        self._markings: tuple[M, ...] = tuple(
-            node.marking for node in nodes if node.label is not NodeLabel.OLD
-        )
+        self._labels: dict[M, NodeLabel] = labels
+        self._markings: tuple[M, ...] = tuple(labels)
         self._edges: tuple[MarkingGraphEdge[M], ...] = tuple(edges)
         self._is_complete: bool = tree.is_complete
 
@@ -186,8 +213,9 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
         """bool: Whether the graph shows every marking the tree would.
 
         ``False`` when the tree was cut short by ``max_levels``. The markings
-        left unexpanded then have no outgoing edges, as dead markings have
-        none, and markings beyond them are missing.
+        left unexpanded, which :meth:`truncated_markings` returns, then have
+        no outgoing edges, as dead markings have none, and markings beyond
+        them are missing.
         """
         return self._is_complete
 
@@ -214,6 +242,45 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
             and self-loops are kept.
         """
         return self._edges
+
+    def markings_labelled(self, label: NodeLabel) -> tuple[M, ...]:
+        """Return the markings whose node carried a given label.
+
+        Each marking has the label of the one node the tree expanded it at:
+
+        - ``INTERNAL``: expanded, so its outgoing edges are all its firings;
+        - ``DEADLOCK``: it enables no transition;
+        - ``TRUNCATED``: it enables some, but the level limit left it
+          unexpanded, so it has no outgoing edge either;
+        - ``OLD``: no marking, since every old node has become an edge.
+
+        The answer is read off the graph as it is, so it is given on a
+        graph that is not complete too.
+
+        Parameters
+        ----------
+        label : NodeLabel
+            The label to select.
+
+        Returns
+        -------
+        tuple of M
+            The matching markings, in the order of :meth:`markings`.
+        """
+        return tuple(
+            marking for marking, held in self._labels.items() if held is label
+        )
+
+    def truncated_markings(self) -> tuple[M, ...]:
+        """Return the markings the level limit left unexpanded.
+
+        Returns
+        -------
+        tuple of M
+            The markings labelled ``TRUNCATED``, in the order of
+            :meth:`markings`. Empty when :attr:`is_complete` is ``True``.
+        """
+        return self.markings_labelled(NodeLabel.TRUNCATED)
 
     def __len__(self) -> int:
         """Return the number of markings.

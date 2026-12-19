@@ -5,7 +5,8 @@ united with the node where its marking first appeared, and what was the edge
 into it now points back at that marking. These tests start with the edge,
 the one thing a graph holds that a tree does not, and then fold trees: the
 graphs of small nets written out by hand, and on every bounded net the rule
-itself, node by node.
+itself, node by node. Last come the labels, which tell a marking the net
+cannot leave from one the tree stopped at.
 """
 
 import typing
@@ -452,6 +453,131 @@ class TestWhatAGraphHolds:
         """Only a finished tree can be folded."""
         with pytest.raises(TypeError):
             MarkingGraph(make_argument(choice_net))  # type: ignore[arg-type]
+
+
+class TestLabels:
+    """Each marking keeps the label of the one node the tree expanded it at.
+
+    A dead marking and a marking the level limit cut off both have no
+    outgoing edge. Only the label tells them apart, so a drawing can show
+    them differently.
+    """
+
+    def test_a_dead_and_a_cut_off_marking_are_told_apart(
+        self, choice_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """The choice net cut at two levels.
+
+        Neither ``(0, 1, 0)`` nor ``(0, 0, 1)`` has an outgoing edge, but
+        only ``(0, 0, 1)`` is dead: ``(0, 1, 0)`` was never expanded.
+        """
+        graph = MarkingGraph(tree_class(choice_net, max_levels=2))
+
+        assert {edge.source for edge in graph.edges()} == {(1, 0, 0)}
+        assert graph.markings_labelled(NodeLabel.INTERNAL) == ((1, 0, 0),)
+        assert graph.markings_labelled(NodeLabel.DEADLOCK) == ((0, 0, 1),)
+        assert graph.markings_labelled(NodeLabel.TRUNCATED) == ((0, 1, 0),)
+        assert graph.truncated_markings() == ((0, 1, 0),)
+
+    def test_a_complete_graph_has_no_truncated_marking(
+        self, choice_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """The whole choice net: two markings expanded, one dead."""
+        graph = MarkingGraph(tree_class(choice_net))
+
+        assert graph.markings_labelled(NodeLabel.INTERNAL) == (
+            (1, 0, 0),
+            (0, 1, 0),
+        )
+        assert graph.markings_labelled(NodeLabel.DEADLOCK) == ((0, 0, 1),)
+        assert graph.markings_labelled(NodeLabel.TRUNCATED) == ()
+        assert graph.truncated_markings() == ()
+
+    def test_no_marking_is_old(
+        self, choice_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """The old node became the edge ``t3`` back to ``(1, 0, 0)``."""
+        graph = MarkingGraph(tree_class(choice_net))
+
+        assert graph.markings_labelled(NodeLabel.OLD) == ()
+
+    def test_a_net_that_cannot_fire_starts_dead(
+        self, dead_root_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """The initial marking is the only one, and it is a deadlock."""
+        graph = MarkingGraph(tree_class(dead_root_net))
+
+        assert graph.markings_labelled(NodeLabel.DEADLOCK) == ((1,),)
+
+    def test_a_marking_holding_omega_can_be_cut_off(
+        self, unbounded_net: PetriNet
+    ) -> None:
+        """Cut at two levels, the coverability tree stops at ``(1, ω)``."""
+        graph = MarkingGraph(CoverabilityTree(unbounded_net, max_levels=2))
+
+        assert graph.truncated_markings() == ((1, OMEGA),)
+
+    @pytest.mark.parametrize('max_levels', [1, 2, 3, None])
+    def test_a_marking_has_the_label_of_its_first_node(
+        self,
+        bounded_net: PetriNet,
+        tree_class: TreeClass,
+        max_levels: int | None,
+    ) -> None:
+        """On every bounded net and level limit, for every label but old.
+
+        In the order the tree created the nodes.
+        """
+        tree = tree_class(bounded_net, max_levels=max_levels)
+        graph = MarkingGraph(tree)
+
+        for label in (
+            NodeLabel.INTERNAL,
+            NodeLabel.DEADLOCK,
+            NodeLabel.TRUNCATED,
+        ):
+            assert graph.markings_labelled(label) == tuple(
+                node.marking for node in tree.nodes_labelled(label)
+            )
+        assert graph.markings_labelled(NodeLabel.OLD) == ()
+
+    @pytest.mark.parametrize('max_levels', [1, 2, 3, None])
+    def test_every_marking_has_exactly_one_label(
+        self,
+        bounded_net: PetriNet,
+        tree_class: TreeClass,
+        max_levels: int | None,
+    ) -> None:
+        """The labels split the markings, with none left over."""
+        graph = MarkingGraph(tree_class(bounded_net, max_levels=max_levels))
+        labelled = [
+            marking
+            for label in NodeLabel
+            for marking in graph.markings_labelled(label)
+        ]
+
+        assert sorted(labelled) == sorted(graph.markings())
+
+    @pytest.mark.parametrize('max_levels', [1, 2, 3, None])
+    def test_the_truncated_markings_are_those_labelled_so(
+        self,
+        bounded_net: PetriNet,
+        tree_class: TreeClass,
+        max_levels: int | None,
+    ) -> None:
+        """``truncated_markings()`` is a shorthand, as on the tree."""
+        graph = MarkingGraph(tree_class(bounded_net, max_levels=max_levels))
+
+        assert graph.truncated_markings() == graph.markings_labelled(
+            NodeLabel.TRUNCATED
+        )
+
+    def test_the_results_are_tuples(self, choice_net: PetriNet) -> None:
+        """Like every result of the trees."""
+        graph = MarkingGraph(ReachabilityTree(choice_net, max_levels=2))
+
+        assert isinstance(graph.markings_labelled(NodeLabel.DEADLOCK), tuple)
+        assert isinstance(graph.truncated_markings(), tuple)
 
 
 @pytest.mark.parametrize('cls', [MarkingGraphEdge, MarkingGraph])
