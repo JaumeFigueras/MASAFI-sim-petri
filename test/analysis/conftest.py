@@ -227,6 +227,42 @@ def dead_transition_net() -> PetriNet:
 
 
 @pytest.fixture
+def dead_root_net() -> PetriNet:
+    """Return a net that cannot fire at all.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_dead_root_net`.
+    """
+    return _dead_root_net()
+
+
+@pytest.fixture
+def old_beats_deadlock_net() -> PetriNet:
+    """Return a net reaching the same dead marking down two branches.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_old_beats_deadlock_net`.
+    """
+    return _old_beats_deadlock_net()
+
+
+@pytest.fixture
+def old_across_branches_net() -> PetriNet:
+    """Return a net reaching one marking on two different branches.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_old_across_branches_net`.
+    """
+    return _old_across_branches_net()
+
+
+@pytest.fixture
 def unbounded_net() -> PetriNet:
     """Return a net whose ``buffer`` place grows without limit.
 

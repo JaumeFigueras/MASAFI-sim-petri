@@ -3,7 +3,9 @@
 A marking graph is a tree expressed as a graph: every old node of the tree is
 united with the node where its marking first appeared, and what was the edge
 into it now points back at that marking. These tests start with the edge,
-the one thing a graph holds that a tree does not.
+the one thing a graph holds that a tree does not, and then fold trees: the
+graphs of small nets written out by hand, and on every bounded net the rule
+itself, node by node.
 """
 
 import typing
@@ -11,9 +13,20 @@ import typing
 import pytest
 
 import masafi_sim_petri.analysis
-from masafi_sim_petri.analysis import OMEGA, Omega
-from masafi_sim_petri.analysis.marking_graph import MarkingGraphEdge
-from masafi_sim_petri.petri_net import Transition
+from masafi_sim_petri.analysis import (
+    OMEGA,
+    CoverabilityTree,
+    NodeLabel,
+    Omega,
+    ReachabilityTree,
+)
+from masafi_sim_petri.analysis.marking_graph import (
+    MarkingGraph,
+    MarkingGraphEdge,
+)
+from masafi_sim_petri.petri_net import Arc, PetriNet, Place, Transition
+
+type TreeClass = type[ReachabilityTree] | type[CoverabilityTree]
 
 
 @pytest.fixture
@@ -26,6 +39,92 @@ def t1() -> Transition:
         A transition named ``t1``, in no net: an edge only refers to it.
     """
     return Transition('t1')
+
+
+@pytest.fixture(
+    params=[ReachabilityTree, CoverabilityTree],
+    ids=['reachability', 'coverability'],
+)
+def tree_class(request: pytest.FixtureRequest) -> TreeClass:
+    """Return each kind of tree in turn.
+
+    The folding is the same for both, and on a bounded net the two trees
+    agree node for node, so a bounded net must give the same graph from
+    either.
+
+    Parameters
+    ----------
+    request : pytest.FixtureRequest
+        Carries the tree class.
+
+    Returns
+    -------
+    type
+        :class:`ReachabilityTree` or :class:`CoverabilityTree`.
+    """
+    return request.param
+
+
+def _self_loop_net() -> PetriNet:
+    """Return a net whose only transition gives back what it takes.
+
+    ``t1`` takes the token of ``p1`` and puts it back, so it fires for ever
+    without changing the marking.
+
+    Returns
+    -------
+    PetriNet
+        A net with one place, one transition and two arcs.
+    """
+    net = PetriNet()
+    p1 = net.add_place(Place('p1', initial_marking=1))
+    t1 = net.add_transition(Transition('t1'))
+    net.add_arc(Arc(p1, t1))
+    net.add_arc(Arc(t1, p1))
+    return net
+
+
+def _no_places_net() -> PetriNet:
+    """Return a net with one transition and no places.
+
+    With no input place, ``t1`` is always enabled, and with no place at all
+    every marking is the empty tuple.
+
+    Returns
+    -------
+    PetriNet
+        A net with one transition and nothing else.
+    """
+    net = PetriNet()
+    net.add_transition(Transition('t1'))
+    return net
+
+
+def _edge(
+    net: PetriNet,
+    source: tuple[int | Omega, ...],
+    name: str,
+    target: tuple[int | Omega, ...],
+) -> MarkingGraphEdge:
+    """Return the edge by which a transition of a net joins two markings.
+
+    Parameters
+    ----------
+    net : PetriNet
+        The net that owns the transition.
+    source : tuple of int or Omega
+        The marking the transition fires from.
+    name : str
+        The name of the transition.
+    target : tuple of int or Omega
+        The marking the firing reaches.
+
+    Returns
+    -------
+    MarkingGraphEdge
+        The edge, holding the net's own transition object.
+    """
+    return MarkingGraphEdge(source, net.transition(name), target)
 
 
 class TestTheEdge:
@@ -95,32 +194,296 @@ class TestTheEdge:
         )
 
 
-class TestTheMarkingType:
-    """An edge is generic over the type of its markings, like a tree.
+class TestHandWrittenGraphs:
+    """Small nets whose graph is written out in full.
 
-    A reachability graph's edges join plain markings, and a coverability
-    graph's edges join markings that may hold ω.
+    Each net is built into both kinds of tree, and both must fold into the
+    graph written here.
     """
 
-    def test_it_takes_one_type_parameter(self) -> None:
-        """The marking type, and nothing else."""
-        assert len(MarkingGraphEdge.__type_params__) == 1
+    def test_a_cycle_closes_on_its_initial_marking(
+        self, cycle_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """The old node's edge points back at the root's marking."""
+        graph = MarkingGraph(tree_class(cycle_net))
 
-    def test_a_marking_is_a_tuple_of_counts_or_omega(self) -> None:
+        assert graph.markings() == ((1, 0), (0, 1))
+        assert graph.edges() == (
+            _edge(cycle_net, (1, 0), 't1', (0, 1)),
+            _edge(cycle_net, (0, 1), 't2', (1, 0)),
+        )
+
+    def test_a_choice_gives_two_edges_from_one_marking(
+        self, choice_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """The edges come in the order the tree created their targets."""
+        graph = MarkingGraph(tree_class(choice_net))
+
+        assert graph.markings() == ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+        assert graph.edges() == (
+            _edge(choice_net, (1, 0, 0), 't1', (0, 1, 0)),
+            _edge(choice_net, (1, 0, 0), 't2', (0, 0, 1)),
+            _edge(choice_net, (0, 1, 0), 't3', (1, 0, 0)),
+        )
+
+    def test_a_marking_reached_on_two_branches_appears_once(
+        self, old_across_branches_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """``(0, 1, 0)`` comes by ``t1``, and by ``t2`` then ``t3``.
+
+        One marking, with an edge into it from each branch.
+        """
+        net = old_across_branches_net
+        graph = MarkingGraph(tree_class(net))
+
+        assert graph.markings() == ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+        assert graph.edges() == (
+            _edge(net, (1, 0, 0), 't1', (0, 1, 0)),
+            _edge(net, (1, 0, 0), 't2', (0, 0, 1)),
+            _edge(net, (0, 0, 1), 't3', (0, 1, 0)),
+        )
+
+    def test_two_transitions_with_one_effect_give_parallel_edges(
+        self, old_beats_deadlock_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """``t1`` and ``t2`` both empty ``p1``: two edges, not one."""
+        net = old_beats_deadlock_net
+        graph = MarkingGraph(tree_class(net))
+
+        assert graph.markings() == ((1,), (0,))
+        assert graph.edges() == (
+            _edge(net, (1,), 't1', (0,)),
+            _edge(net, (1,), 't2', (0,)),
+        )
+
+    def test_a_transition_that_changes_nothing_is_a_self_loop(
+        self, tree_class: TreeClass
+    ) -> None:
+        """The edge's source is its target."""
+        net = _self_loop_net()
+        graph = MarkingGraph(tree_class(net))
+
+        assert graph.markings() == ((1,),)
+        assert graph.edges() == (_edge(net, (1,), 't1', (1,)),)
+
+    def test_a_net_that_cannot_fire_has_one_marking_and_no_edge(
+        self, dead_root_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """The initial marking alone."""
+        graph = MarkingGraph(tree_class(dead_root_net))
+
+        assert graph.markings() == ((1,),)
+        assert graph.edges() == ()
+
+    def test_a_net_without_places_has_the_empty_marking(
+        self, tree_class: TreeClass
+    ) -> None:
+        """Its one transition is always enabled and loops on ``()``."""
+        net = _no_places_net()
+        graph = MarkingGraph(tree_class(net))
+
+        assert graph.markings() == ((),)
+        assert graph.edges() == (_edge(net, (), 't1', ()),)
+
+    def test_an_edge_holds_the_nets_own_transition(
+        self, cycle_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """Not a copy and not a name, so the caller finds it in the net."""
+        graph = MarkingGraph(tree_class(cycle_net))
+        first, second = graph.edges()
+
+        assert first.transition is cycle_net.transition('t1')
+        assert second.transition is cycle_net.transition('t2')
+
+
+class TestOmega:
+    """A coverability tree folds into a graph whose markings may hold ω."""
+
+    def test_a_pumped_place_loops_on_omega(
+        self, unbounded_net: PetriNet
+    ) -> None:
+        """``produce`` fills ``buffer`` for ever.
+
+        The tree ends on an old ``(1, ω)``, so the graph loops there.
+        """
+        graph = MarkingGraph(CoverabilityTree(unbounded_net))
+
+        assert graph.markings() == ((1, 0), (1, OMEGA))
+        assert graph.edges() == (
+            _edge(unbounded_net, (1, 0), 'produce', (1, OMEGA)),
+            _edge(unbounded_net, (1, OMEGA), 'produce', (1, OMEGA)),
+        )
+
+
+class TestItIsTheFoldedTree:
+    """On every bounded net and at every level limit, the tree folded.
+
+    The rule, node by node in the order the tree created them: a node that
+    is not old gives a marking, and every node but the root gives an edge
+    from its parent's marking to its own.
+    """
+
+    @pytest.mark.parametrize('max_levels', [1, 2, 3, None])
+    def test_the_markings_are_the_nodes_that_are_not_old(
+        self,
+        bounded_net: PetriNet,
+        tree_class: TreeClass,
+        max_levels: int | None,
+    ) -> None:
+        """In the order the tree created them."""
+        tree = tree_class(bounded_net, max_levels=max_levels)
+        graph = MarkingGraph(tree)
+
+        assert graph.markings() == tuple(
+            node.marking
+            for node in tree.nodes()
+            if node.label is not NodeLabel.OLD
+        )
+
+    @pytest.mark.parametrize('max_levels', [1, 2, 3, None])
+    def test_every_node_but_the_root_gives_an_edge(
+        self,
+        bounded_net: PetriNet,
+        tree_class: TreeClass,
+        max_levels: int | None,
+    ) -> None:
+        """So a graph has one edge fewer than its tree has nodes."""
+        tree = tree_class(bounded_net, max_levels=max_levels)
+        graph = MarkingGraph(tree)
+
+        assert graph.edges() == tuple(
+            MarkingGraphEdge(
+                node.parent.marking, node.incoming_transition, node.marking
+            )
+            for node in tree.nodes()[1:]
+        )
+        assert len(graph.edges()) == len(tree) - 1
+
+    @pytest.mark.parametrize('max_levels', [1, 2, 3, None])
+    def test_it_is_complete_when_its_tree_is(
+        self,
+        bounded_net: PetriNet,
+        tree_class: TreeClass,
+        max_levels: int | None,
+    ) -> None:
+        """A tree cut short by the level limit gives a graph cut short."""
+        tree = tree_class(bounded_net, max_levels=max_levels)
+
+        assert MarkingGraph(tree).is_complete is tree.is_complete
+
+    def test_the_initial_marking_is_the_roots(
+        self, bounded_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """And it is the first marking."""
+        tree = tree_class(bounded_net)
+        graph = MarkingGraph(tree)
+
+        assert graph.initial_marking == tree.root.marking
+        assert graph.markings()[0] == graph.initial_marking
+
+
+class TestWhatAGraphHolds:
+    """The members of a graph, and what building one does not do."""
+
+    def test_its_length_counts_markings_not_tree_nodes(
+        self, cycle_net: PetriNet
+    ) -> None:
+        """The cycle's tree holds ``(1, 0)`` twice, its graph once."""
+        tree = ReachabilityTree(cycle_net)
+        graph = MarkingGraph(tree)
+
+        assert len(tree) == 3
+        assert len(graph) == 2
+
+    def test_a_truncated_tree_gives_an_incomplete_graph(
+        self, choice_net: PetriNet
+    ) -> None:
+        """Cut at two levels, ``(0, 1, 0)`` is never expanded.
+
+        So its edge ``t3`` back to ``(1, 0, 0)`` is missing.
+        """
+        graph = MarkingGraph(ReachabilityTree(choice_net, max_levels=2))
+
+        assert graph.is_complete is False
+        assert graph.markings() == ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+        assert graph.edges() == (
+            _edge(choice_net, (1, 0, 0), 't1', (0, 1, 0)),
+            _edge(choice_net, (1, 0, 0), 't2', (0, 0, 1)),
+        )
+
+    def test_the_results_are_tuples_of_markings_and_edges(
+        self, choice_net: PetriNet
+    ) -> None:
+        """Like every result of the trees."""
+        graph = MarkingGraph(ReachabilityTree(choice_net))
+
+        assert isinstance(graph.markings(), tuple)
+        assert isinstance(graph.edges(), tuple)
+        assert all(
+            isinstance(edge, MarkingGraphEdge) for edge in graph.edges()
+        )
+
+    def test_the_tree_is_left_as_it_was(self, choice_net: PetriNet) -> None:
+        """Folding reads the tree and changes nothing in it."""
+        tree = ReachabilityTree(choice_net)
+        drawing = str(tree)
+        size = len(tree)
+
+        MarkingGraph(tree)
+
+        assert str(tree) == drawing
+        assert len(tree) == size
+        assert tree.is_complete is True
+
+    @pytest.mark.parametrize(
+        'make_argument',
+        [
+            lambda net: net,
+            lambda net: ReachabilityTree(net).nodes(),
+            lambda net: None,
+        ],
+        ids=['a-net', 'the-nodes-of-a-tree', 'none'],
+    )
+    def test_something_that_is_not_a_tree_is_refused(
+        self,
+        choice_net: PetriNet,
+        make_argument: typing.Callable[[PetriNet], object],
+    ) -> None:
+        """Only a finished tree can be folded."""
+        with pytest.raises(TypeError):
+            MarkingGraph(make_argument(choice_net))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize('cls', [MarkingGraphEdge, MarkingGraph])
+class TestTheMarkingType:
+    """An edge and a graph are generic over their markings, like a tree.
+
+    A reachability graph joins plain markings, and a coverability graph
+    joins markings that may hold ω.
+    """
+
+    def test_it_takes_one_type_parameter(self, cls: type) -> None:
+        """The marking type, and nothing else."""
+        assert len(cls.__type_params__) == 1
+
+    def test_a_marking_is_a_tuple_of_counts_or_omega(self, cls: type) -> None:
         """The bound admits both kinds of marking, as the tree's does."""
-        (marking_type,) = MarkingGraphEdge.__type_params__
+        (marking_type,) = cls.__type_params__
 
         assert marking_type.__bound__ == tuple[int | Omega, ...]
 
-    def test_the_marking_type_can_be_given(self) -> None:
-        """``MarkingGraphEdge[tuple[int, ...]]`` joins plain markings."""
-        alias = MarkingGraphEdge[tuple[int, ...]]
+    def test_the_marking_type_can_be_given(self, cls: type) -> None:
+        """``cls[tuple[int, ...]]`` holds plain markings."""
+        alias = cls[tuple[int, ...]]
 
-        assert typing.get_origin(alias) is MarkingGraphEdge
+        assert typing.get_origin(alias) is cls
         assert typing.get_args(alias) == (tuple[int, ...],)
 
 
-def test_the_edge_is_exported() -> None:
+@pytest.mark.parametrize('name', ['MarkingGraphEdge', 'MarkingGraph'])
+def test_it_is_exported(name: str) -> None:
     """Consumers import it from :mod:`masafi_sim_petri.analysis`."""
-    assert 'MarkingGraphEdge' in masafi_sim_petri.analysis.__all__
-    assert masafi_sim_petri.analysis.MarkingGraphEdge is MarkingGraphEdge
+    module = masafi_sim_petri.analysis.marking_graph
+
+    assert name in masafi_sim_petri.analysis.__all__
+    assert getattr(masafi_sim_petri.analysis, name) is getattr(module, name)
