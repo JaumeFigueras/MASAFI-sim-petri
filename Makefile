@@ -8,14 +8,20 @@ DOCS_DIR      := docs
 COVERAGE_DIR  := test/coverage_reports
 PACKAGE       := masafi_sim_petri
 
-.PHONY: help docs doctest test test-cov build clean
+.PHONY: help docs docs-full doctest test test-cov build clean
 
 help:  ## Show this help
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
 
-docs:  ## Build the Sphinx documentation into docs/build/html
+docs:  ## Build the Sphinx documentation into docs/build/html, only what changed
 	$(MAKE) -C $(DOCS_DIR) html SPHINXBUILD="$(PYTHON) -m sphinx"
+
+# -E makes Sphinx read every page again instead of reusing docs/build/doctrees,
+# which `make doctest` shares: after it has read a changed docstring, an
+# incremental build takes the page as up to date and does not write it again.
+docs-full:  ## Build the Sphinx documentation from scratch, every page again
+	$(MAKE) -C $(DOCS_DIR) html SPHINXBUILD="$(PYTHON) -m sphinx" SPHINXOPTS="-E"
 
 doctest:  ## Run the examples embedded in the documentation
 	$(MAKE) -C $(DOCS_DIR) doctest SPHINXBUILD="$(PYTHON) -m sphinx"
