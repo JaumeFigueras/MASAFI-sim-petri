@@ -5,8 +5,8 @@ united with the node where its marking first appeared, and what was the edge
 into it now points back at that marking. These tests start with the edge,
 the one thing a graph holds that a tree does not, and then fold trees: the
 graphs of small nets written out by hand, and on every bounded net the rule
-itself, node by node. Last come the labels, which tell a marking the net
-cannot leave from one the tree stopped at.
+itself, node by node. Then come the labels, which tell a marking the net
+cannot leave from one the tree stopped at, and last the graph as text.
 """
 
 import typing
@@ -578,6 +578,174 @@ class TestLabels:
 
         assert isinstance(graph.markings_labelled(NodeLabel.DEADLOCK), tuple)
         assert isinstance(graph.truncated_markings(), tuple)
+
+
+class TestDrawing:
+    """The graph as text: each marking once, its outgoing edges below it.
+
+    One line per marking, in the order of :meth:`MarkingGraph.markings`,
+    with its label unless it was expanded, and under it one line per
+    outgoing edge, indented by four spaces. No trailing newline, as for the
+    tree.
+    """
+
+    def test_a_cycle(
+        self, cycle_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """The last edge points back at the first marking."""
+        graph = MarkingGraph(tree_class(cycle_net))
+
+        assert str(graph) == (
+            '(1, 0)\n'
+            '    t1 -> (0, 1)\n'
+            '(0, 1)\n'
+            '    t2 -> (1, 0)'
+        )
+
+    def test_a_choice_with_a_dead_end(
+        self, choice_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """A marking with no outgoing edge is a line of its own."""
+        graph = MarkingGraph(tree_class(choice_net))
+
+        assert str(graph) == (
+            '(1, 0, 0)\n'
+            '    t1 -> (0, 1, 0)\n'
+            '    t2 -> (0, 0, 1)\n'
+            '(0, 1, 0)\n'
+            '    t3 -> (1, 0, 0)\n'
+            '(0, 0, 1) [deadlock]'
+        )
+
+    def test_a_truncated_graph(
+        self, choice_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """Cut at two levels: a cut-off marking and a dead one."""
+        graph = MarkingGraph(tree_class(choice_net, max_levels=2))
+
+        assert str(graph) == (
+            '(1, 0, 0)\n'
+            '    t1 -> (0, 1, 0)\n'
+            '    t2 -> (0, 0, 1)\n'
+            '(0, 1, 0) [truncated]\n'
+            '(0, 0, 1) [deadlock]'
+        )
+
+    def test_a_marking_whose_edges_come_after_a_dead_one(
+        self, old_across_branches_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """Each edge is drawn under its source, not under its target."""
+        graph = MarkingGraph(tree_class(old_across_branches_net))
+
+        assert str(graph) == (
+            '(1, 0, 0)\n'
+            '    t1 -> (0, 1, 0)\n'
+            '    t2 -> (0, 0, 1)\n'
+            '(0, 1, 0) [deadlock]\n'
+            '(0, 0, 1)\n'
+            '    t3 -> (0, 1, 0)'
+        )
+
+    def test_parallel_edges(
+        self, old_beats_deadlock_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """Two lines with the same target, one per transition."""
+        graph = MarkingGraph(tree_class(old_beats_deadlock_net))
+
+        assert str(graph) == (
+            '(1,)\n'
+            '    t1 -> (0,)\n'
+            '    t2 -> (0,)\n'
+            '(0,) [deadlock]'
+        )
+
+    def test_a_self_loop(self, tree_class: TreeClass) -> None:
+        """The edge's target is the marking above it."""
+        graph = MarkingGraph(tree_class(_self_loop_net()))
+
+        assert str(graph) == '(1,)\n    t1 -> (1,)'
+
+    def test_a_net_that_cannot_fire(
+        self, dead_root_net: PetriNet, tree_class: TreeClass
+    ) -> None:
+        """A single line."""
+        graph = MarkingGraph(tree_class(dead_root_net))
+
+        assert str(graph) == '(1,) [deadlock]'
+
+    def test_omega_is_printed_as_in_the_tree(
+        self, unbounded_net: PetriNet
+    ) -> None:
+        """The coverability graph of the producer."""
+        graph = MarkingGraph(CoverabilityTree(unbounded_net))
+
+        assert str(graph) == (
+            '(1, 0)\n'
+            '    produce -> (1, ω)\n'
+            '(1, ω)\n'
+            '    produce -> (1, ω)'
+        )
+
+    @pytest.mark.parametrize('max_levels', [1, 2, 3, None])
+    def test_one_line_per_marking_and_one_per_edge(
+        self,
+        bounded_net: PetriNet,
+        tree_class: TreeClass,
+        max_levels: int | None,
+    ) -> None:
+        """On every bounded net and level limit.
+
+        The lines that are not indented are the markings, in order, each
+        with its label unless it was expanded.
+        """
+        graph = MarkingGraph(tree_class(bounded_net, max_levels=max_levels))
+        lines = str(graph).split('\n')
+        unindented = [line for line in lines if not line.startswith(' ')]
+        labelled = {
+            marking: f' [{label}]'
+            for label in (NodeLabel.DEADLOCK, NodeLabel.TRUNCATED)
+            for marking in graph.markings_labelled(label)
+        }
+
+        assert len(lines) == len(graph.markings()) + len(graph.edges())
+        assert unindented == [
+            f'{marking}{labelled.get(marking, "")}'
+            for marking in graph.markings()
+        ]
+
+
+class TestRepr:
+    """An unambiguous one-line summary."""
+
+    def test_it_counts_markings_and_edges(
+        self, choice_net: PetriNet
+    ) -> None:
+        """And says whether the graph is complete."""
+        graph = MarkingGraph(ReachabilityTree(choice_net))
+
+        assert repr(graph) == (
+            'MarkingGraph(markings=3, edges=3, is_complete=True)'
+        )
+
+    def test_a_truncated_graph(self, choice_net: PetriNet) -> None:
+        """Cut at two levels, the edge ``t3`` is missing."""
+        graph = MarkingGraph(ReachabilityTree(choice_net, max_levels=2))
+
+        assert repr(graph) == (
+            'MarkingGraph(markings=3, edges=2, is_complete=False)'
+        )
+
+    def test_it_names_the_class_of_the_graph(
+        self, choice_net: PetriNet
+    ) -> None:
+        """A subclass shows its own name, as the reachability graph will."""
+
+        class SubGraph(MarkingGraph[tuple[int, ...]]):
+            """A graph class of its own, for its name."""
+
+        graph = SubGraph(ReachabilityTree(choice_net))
+
+        assert repr(graph).startswith('SubGraph(')
 
 
 @pytest.mark.parametrize('cls', [MarkingGraphEdge, MarkingGraph])

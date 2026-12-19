@@ -143,14 +143,18 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
     └── t1 -> (0, 1)
         └── t2 -> (1, 0) [old]
     >>> graph = MarkingGraph(tree)
+    >>> print(graph)
+    (1, 0)
+        t1 -> (0, 1)
+    (0, 1)
+        t2 -> (1, 0)
     >>> graph.initial_marking
     (1, 0)
     >>> graph.markings()
     ((1, 0), (0, 1))
-    >>> for source, transition, target in graph.edges():
-    ...     print(source, transition.name, target)
-    (1, 0) t1 (0, 1)
-    (0, 1) t2 (1, 0)
+    >>> source, transition, target = graph.edges()[-1]
+    >>> source, transition.name, target
+    ((0, 1), 't2', (1, 0))
     >>> len(tree), len(graph)
     (3, 2)
 
@@ -171,6 +175,12 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
     ...             Arc(p2, t3), Arc(t3, p1)):
     ...     _ = net.add_arc(arc)
     >>> graph = MarkingGraph(ReachabilityTree(net, max_levels=2))
+    >>> print(graph)
+    (1, 0, 0)
+        t1 -> (0, 1, 0)
+        t2 -> (0, 0, 1)
+    (0, 1, 0) [truncated]
+    (0, 0, 1) [deadlock]
     >>> graph.is_complete
     False
     >>> graph.truncated_markings()
@@ -292,3 +302,48 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
             counts every node.
         """
         return len(self._markings)
+
+    def __str__(self) -> str:
+        """Return the graph drawn as text.
+
+        Each marking is a line of its own, in the order of
+        :meth:`markings`, followed by its label unless it was expanded.
+        Under it, each of its outgoing edges is a line holding the
+        transition's name and the target, indented by four spaces.
+
+        Returns
+        -------
+        str
+            The drawing, without a trailing newline.
+        """
+        outgoing: dict[M, list[MarkingGraphEdge[M]]] = {
+            marking: [] for marking in self._markings
+        }
+        for edge in self._edges:
+            outgoing[edge.source].append(edge)
+        lines: list[str] = []
+        for marking in self._markings:
+            label = self._labels[marking]
+            if label is NodeLabel.INTERNAL:
+                lines.append(str(marking))
+            else:
+                lines.append(f'{marking} [{label}]')
+            lines.extend(
+                f'    {edge.transition.name} -> {edge.target}'
+                for edge in outgoing[marking]
+            )
+        return '\n'.join(lines)
+
+    def __repr__(self) -> str:
+        """Return an unambiguous representation of the graph.
+
+        Returns
+        -------
+        str
+            The class of the graph, the number of markings and of edges, and
+            whether it is complete.
+        """
+        return (
+            f'{type(self).__name__}(markings={len(self._markings)}, '
+            f'edges={len(self._edges)}, is_complete={self._is_complete!r})'
+        )
