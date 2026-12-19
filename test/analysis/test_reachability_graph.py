@@ -2,10 +2,13 @@
 
 The reachability graph is the reachability tree expressed as a graph. Folding
 is :class:`MarkingGraph`'s and is tested with it, so these tests cover what
-this class adds: what it is made from, and what it refuses to be made from.
+this class adds: what it is made from, a reachability tree or a net it builds
+the tree of, and what it refuses to be made from. A graph built by firing the
+net itself checks the whole construction from the outside.
 """
 
 import types
+from collections import deque
 
 import pytest
 
@@ -13,12 +16,56 @@ import masafi_sim_petri.analysis
 from masafi_sim_petri.analysis import (
     CoverabilityTree,
     MarkingGraph,
+    MarkingGraphEdge,
     MarkingTree,
     NodeLabel,
     ReachabilityTree,
+    UnboundedNetError,
 )
 from masafi_sim_petri.analysis.reachability_graph import ReachabilityGraph
 from masafi_sim_petri.petri_net import PetriNet
+
+
+def _fire_everything(
+    net: PetriNet,
+) -> tuple[set[tuple[int, ...]], set[MarkingGraphEdge[tuple[int, ...]]]]:
+    """Build the reachability graph by firing the net itself.
+
+    Breadth first from the initial marking: the net is set to each marking
+    found, and each enabled transition is fired from it. Nothing of the
+    library's analysis is used, only :meth:`PetriNet.fire`, so the result is
+    an independent answer. The net's marking is put back at the end.
+
+    Parameters
+    ----------
+    net : PetriNet
+        A bounded net, so that the search ends.
+
+    Returns
+    -------
+    set of tuple of int
+        Every reachable marking.
+    set of MarkingGraphEdge
+        Every firing between two of them.
+    """
+    saved = net.marking
+    start = net.initial_marking
+    markings = {start}
+    edges: set[MarkingGraphEdge[tuple[int, ...]]] = set()
+    pending = deque([start])
+    while pending:
+        source = pending.popleft()
+        net.marking = source
+        for transition in net.enabled_transitions():
+            net.marking = source
+            net.fire(transition)
+            target = net.marking
+            edges.add(MarkingGraphEdge(source, transition, target))
+            if target not in markings:
+                markings.add(target)
+                pending.append(target)
+    net.marking = saved
+    return markings, edges
 
 
 class TestFromATree:
@@ -85,6 +132,136 @@ class TestFromATree:
 
         with pytest.raises(TypeError):
             ReachabilityGraph(tree_or_net=tree)  # type: ignore[call-arg]
+
+
+class TestFromANet:
+    """Given a net, the graph builds its reachability tree, then folds it.
+
+    ``ReachabilityGraph(net, ...)`` is ``ReachabilityGraph(ReachabilityTree(
+    net, ...))``: the arguments go to the tree unchanged, and so do its
+    errors.
+    """
+
+    @pytest.mark.parametrize('max_levels', [1, 2, 3, None])
+    def test_it_is_the_graph_of_the_tree_built_with_the_same_arguments(
+        self, bounded_net: PetriNet, max_levels: int | None
+    ) -> None:
+        """The same markings, edges, labels and drawing, at any limit."""
+        graph = ReachabilityGraph(bounded_net, max_levels=max_levels)
+        through_the_tree = ReachabilityGraph(
+            ReachabilityTree(bounded_net, max_levels=max_levels)
+        )
+
+        assert graph.initial_marking == through_the_tree.initial_marking
+        assert graph.markings() == through_the_tree.markings()
+        assert graph.edges() == through_the_tree.edges()
+        assert graph.is_complete is through_the_tree.is_complete
+        for label in NodeLabel:
+            assert graph.markings_labelled(
+                label
+            ) == through_the_tree.markings_labelled(label)
+        assert str(graph) == str(through_the_tree)
+
+    def test_an_unbounded_net_can_be_cut_short(
+        self, unbounded_net: PetriNet
+    ) -> None:
+        """``refuse_unbounded=False`` with a level limit, as for the tree."""
+        graph = ReachabilityGraph(
+            unbounded_net, refuse_unbounded=False, max_levels=3
+        )
+
+        assert graph.markings() == ((1, 0), (1, 1), (1, 2))
+        assert graph.truncated_markings() == ((1, 2),)
+
+    def test_it_starts_from_the_initial_marking(
+        self, choice_net: PetriNet
+    ) -> None:
+        """Not from the marking a net that has fired is in now."""
+        choice_net.fire(choice_net.transition('t1'))
+
+        graph = ReachabilityGraph(choice_net)
+
+        assert choice_net.marking == (0, 1, 0)
+        assert graph.initial_marking == (1, 0, 0)
+        assert graph.markings() == ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+
+    def test_the_net_is_left_as_it_was(self, choice_net: PetriNet) -> None:
+        """Building the graph does not fire the net."""
+        choice_net.fire(choice_net.transition('t1'))
+
+        ReachabilityGraph(choice_net)
+
+        assert choice_net.marking == (0, 1, 0)
+
+
+class TestTheTreesErrors:
+    """What the tree refuses, the graph built from a net refuses the same."""
+
+    def _errors(
+        self, net: PetriNet, **arguments: object
+    ) -> tuple[BaseException, BaseException]:
+        """Return the error from the graph and the error from the tree.
+
+        Parameters
+        ----------
+        net : PetriNet
+            The net to build both from.
+        **arguments
+            ``refuse_unbounded`` and ``max_levels``, for both.
+
+        Returns
+        -------
+        tuple of BaseException
+            What building the graph raised, then what building the tree
+            raised.
+        """
+        with pytest.raises(Exception) as from_graph:
+            ReachabilityGraph(net, **arguments)  # type: ignore[arg-type]
+        with pytest.raises(Exception) as from_tree:
+            ReachabilityTree(net, **arguments)  # type: ignore[arg-type]
+        return from_graph.value, from_tree.value
+
+    def test_an_unbounded_net(self, unbounded_net: PetriNet) -> None:
+        """It has no finite reachability graph: ``UnboundedNetError``."""
+        from_graph, from_tree = self._errors(unbounded_net)
+
+        assert isinstance(from_graph, UnboundedNetError)
+        assert str(from_graph) == str(from_tree)
+
+    def test_no_level_at_all(self, choice_net: PetriNet) -> None:
+        """``max_levels=0``: a ``ValueError``."""
+        from_graph, from_tree = self._errors(choice_net, max_levels=0)
+
+        assert type(from_graph) is ValueError
+        assert str(from_graph) == str(from_tree)
+
+    def test_unbounded_allowed_without_a_limit(
+        self, choice_net: PetriNet
+    ) -> None:
+        """``refuse_unbounded=False`` alone could build for ever."""
+        from_graph, from_tree = self._errors(
+            choice_net, refuse_unbounded=False
+        )
+
+        assert type(from_graph) is ValueError
+        assert str(from_graph) == str(from_tree)
+
+
+class TestItIsTheNetsGraph:
+    """An independent check: the graph found by firing the net itself."""
+
+    def test_the_same_markings_and_edges_as_firing_the_net(
+        self, bounded_net: PetriNet
+    ) -> None:
+        """As sets, on every bounded net, and none of them twice."""
+        markings, edges = _fire_everything(bounded_net)
+
+        graph = ReachabilityGraph(bounded_net)
+
+        assert set(graph.markings()) == markings
+        assert set(graph.edges()) == edges
+        assert len(graph.markings()) == len(markings)
+        assert len(graph.edges()) == len(edges)
 
 
 class TestArgumentsThatBuildATree:
