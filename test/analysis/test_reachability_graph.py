@@ -4,7 +4,8 @@ The reachability graph is the reachability tree expressed as a graph. Folding
 is :class:`MarkingGraph`'s and is tested with it, so these tests cover what
 this class adds: what it is made from, a reachability tree or a net it builds
 the tree of, and what it refuses to be made from. A graph built by firing the
-net itself checks the whole construction from the outside.
+net itself checks the whole construction from the outside. Last comes the one
+query it adds, :meth:`ReachabilityGraph.deadlocks`.
 """
 
 import types
@@ -23,7 +24,56 @@ from masafi_sim_petri.analysis import (
     UnboundedNetError,
 )
 from masafi_sim_petri.analysis.reachability_graph import ReachabilityGraph
-from masafi_sim_petri.petri_net import PetriNet
+from masafi_sim_petri.petri_net import Arc, PetriNet, Place, Transition
+
+
+def _two_dead_ends_net() -> PetriNet:
+    """Return a net that can die in two different markings.
+
+    ``t1`` moves the token of ``p1`` to ``p2`` and ``t2`` moves it to
+    ``p3``. Nothing takes from ``p2`` or ``p3``, so both are dead ends.
+
+    Returns
+    -------
+    PetriNet
+        A net with three places, two transitions and four arcs.
+    """
+    net = PetriNet()
+    p1 = net.add_place(Place('p1', initial_marking=1))
+    p2 = net.add_place(Place('p2'))
+    p3 = net.add_place(Place('p3'))
+    t1 = net.add_transition(Transition('t1'))
+    t2 = net.add_transition(Transition('t2'))
+    net.add_arc(Arc(p1, t1))
+    net.add_arc(Arc(t1, p2))
+    net.add_arc(Arc(p1, t2))
+    net.add_arc(Arc(t2, p3))
+    return net
+
+
+def _chain_net() -> PetriNet:
+    """Return a net that dies after two firings.
+
+    ``t1`` moves the token from ``p1`` to ``p2``, then ``t2`` from ``p2`` to
+    ``p3``, where nothing is enabled. The deadlock ``(0, 0, 1)`` is on the
+    third level.
+
+    Returns
+    -------
+    PetriNet
+        A net with three places, two transitions and four arcs.
+    """
+    net = PetriNet()
+    p1 = net.add_place(Place('p1', initial_marking=1))
+    p2 = net.add_place(Place('p2'))
+    p3 = net.add_place(Place('p3'))
+    t1 = net.add_transition(Transition('t1'))
+    t2 = net.add_transition(Transition('t2'))
+    net.add_arc(Arc(p1, t1))
+    net.add_arc(Arc(t1, p2))
+    net.add_arc(Arc(p2, t2))
+    net.add_arc(Arc(t2, p3))
+    return net
 
 
 def _fire_everything(
@@ -326,6 +376,103 @@ class TestWhatItIsNotMadeFrom:
         """Nothing to fold and nothing to build a tree from."""
         with pytest.raises(TypeError):
             ReachabilityGraph(argument)  # type: ignore[arg-type]
+
+
+class TestDeadlocks:
+    """The markings that enable no transition.
+
+    Only the reachability graph is asked: it shows every reachable marking,
+    so a complete one shows every deadlock. The graph asks its tree, so the
+    answer and the refusal are the tree's.
+    """
+
+    def test_the_choice_net_dies_in_one_marking(
+        self, choice_net: PetriNet
+    ) -> None:
+        """``t2`` moves the token to ``p3``, where nothing is enabled."""
+        assert ReachabilityGraph(choice_net).deadlocks() == ((0, 0, 1),)
+
+    def test_a_cycle_never_dies(self, cycle_net: PetriNet) -> None:
+        """No marking of the cycle is dead: the answer is empty."""
+        assert ReachabilityGraph(cycle_net).deadlocks() == ()
+
+    def test_a_net_that_cannot_fire_is_dead_from_the_start(
+        self, dead_root_net: PetriNet
+    ) -> None:
+        """The initial marking is the deadlock."""
+        assert ReachabilityGraph(dead_root_net).deadlocks() == ((1,),)
+
+    def test_they_come_in_the_order_found(self) -> None:
+        """``t1``'s dead end first, then ``t2``'s, as in the markings."""
+        graph = ReachabilityGraph(_two_dead_ends_net())
+
+        assert graph.deadlocks() == ((0, 1, 0), (0, 0, 1))
+
+    def test_they_are_the_markings_of_the_trees_deadlocks(
+        self, bounded_net: PetriNet
+    ) -> None:
+        """On every bounded net, markings rather than tree nodes."""
+        tree = ReachabilityTree(bounded_net)
+
+        assert ReachabilityGraph(tree).deadlocks() == tuple(
+            node.marking for node in tree.deadlocks()
+        )
+
+    def test_a_limit_that_cuts_nothing_does_not_stop_the_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """Ten levels are more than the choice net needs: it is complete."""
+        graph = ReachabilityGraph(choice_net, max_levels=10)
+
+        assert graph.deadlocks() == ((0, 0, 1),)
+
+    def test_a_truncated_graph_does_not_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """A ``ValueError`` with the tree's message.
+
+        Cut at two levels, the choice net shows its dead end ``(0, 0, 1)``,
+        but ``(0, 1, 0)`` was never expanded, and a deadlock could lie
+        beyond it. The answer read off the cut graph might not be the net's.
+        """
+        tree = ReachabilityTree(choice_net, max_levels=2)
+
+        with pytest.raises(ValueError) as from_graph:
+            ReachabilityGraph(tree).deadlocks()
+        with pytest.raises(ValueError) as from_tree:
+            tree.deadlocks()
+        assert str(from_graph.value) == str(from_tree.value)
+
+    def test_a_deadlock_below_the_cut_is_not_reported_as_none(self) -> None:
+        """The chain dies one level below a cut at two levels.
+
+        The cut graph has no dead end at all, and ``()`` would read as a
+        net that never dies.
+        """
+        graph = ReachabilityGraph(_chain_net(), max_levels=2)
+
+        assert graph.markings_labelled(NodeLabel.DEADLOCK) == ()
+        with pytest.raises(ValueError):
+            graph.deadlocks()
+
+    def test_the_dead_ends_found_stay_readable(
+        self, choice_net: PetriNet
+    ) -> None:
+        """A truncated graph does not answer, but what it holds is read.
+
+        The dead end it did find is the marking labelled ``DEADLOCK``.
+        """
+        graph = ReachabilityGraph(choice_net, max_levels=2)
+
+        assert graph.markings_labelled(NodeLabel.DEADLOCK) == ((0, 0, 1),)
+
+    def test_only_the_reachability_graph_has_them(self) -> None:
+        """A marking graph of any tree has no such query.
+
+        In a coverability graph a dead marking can hide under ω, so only
+        the class that shows every reachable marking offers it.
+        """
+        assert not hasattr(MarkingGraph, 'deadlocks')
 
 
 class TestTheMarkingType:

@@ -11,7 +11,7 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
     Each marking the tree reaches appears once, and each firing in the tree
     is an edge. The edge into an old node of the tree points back at the
     marking already in the graph, which closes the cycles the tree only
-    marks as old. The folding is :class:`MarkingGraph`'s; this class says
+    marks as old. The folding is :class:`~.MarkingGraph`'s; this class says
     which tree it folds.
 
     It folds a reachability tree already built, or builds one from a net
@@ -24,7 +24,12 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
     Every marking is one the net reaches, so none holds ω: the graph is a
     ``MarkingGraph[tuple[int, ...]]``, as the tree is a
     ``MarkingTree[tuple[int, ...]]``. When the graph is complete,
-    :meth:`~MarkingGraph.markings` is the reachable set of the net.
+    :meth:`~.MarkingGraph.markings` is the reachable set of the net.
+
+    That is also why :meth:`deadlocks` is asked here and on no other graph:
+    a complete reachability graph shows every reachable marking, so it shows
+    every deadlock. A graph cut short by ``max_levels`` does not, and the
+    query raises :exc:`ValueError` instead.
 
     Parameters
     ----------
@@ -97,6 +102,8 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
     True
     """
 
+    _tree: ReachabilityTree
+
     def __init__(
         self,
         tree_or_net: ReachabilityTree | PetriNet,
@@ -119,3 +126,54 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
                 f'a net, got {type(tree_or_net).__name__}'
             )
         super().__init__(tree)
+
+    def deadlocks(self) -> tuple[tuple[int, ...], ...]:
+        """Return the markings that enable no transition.
+
+        The graph asks the reachability tree it was built from, so these are
+        the markings of the tree's :meth:`~.ReachabilityTree.deadlocks`, and
+        a truncated graph refuses as its tree does.
+
+        Returns
+        -------
+        tuple of tuple of int
+            The dead markings, in the order of :meth:`~.MarkingGraph.markings`.
+            Empty when the net has no deadlock.
+
+        Raises
+        ------
+        ValueError
+            If the graph was cut short by ``max_levels``. A deadlock can lie
+            beyond a marking left unexpanded, so ``()`` would not mean
+            deadlock freedom, and a list of the dead ends found might not be
+            the whole list. Those dead ends are still the markings
+            :meth:`~.MarkingGraph.markings_labelled` returns for
+            ``NodeLabel.DEADLOCK``.
+
+        Examples
+        --------
+        ``t1`` and then ``t2`` move the token to ``p3``, where nothing is
+        enabled:
+
+        >>> from masafi_sim_petri import Arc, PetriNet, Place, Transition
+        >>> from masafi_sim_petri.analysis import ReachabilityGraph
+        >>> net = PetriNet()
+        >>> p1 = net.add_place(Place('p1', initial_marking=1))
+        >>> p2 = net.add_place(Place('p2'))
+        >>> p3 = net.add_place(Place('p3'))
+        >>> t1 = net.add_transition(Transition('t1'))
+        >>> t2 = net.add_transition(Transition('t2'))
+        >>> for arc in (Arc(p1, t1), Arc(t1, p2), Arc(p2, t2), Arc(t2, p3)):
+        ...     _ = net.add_arc(arc)
+        >>> ReachabilityGraph(net).deadlocks()
+        ((0, 0, 1),)
+
+        Cut at two levels, the graph stops before that marking and does not
+        answer:
+
+        >>> ReachabilityGraph(net, max_levels=2).deadlocks()
+        Traceback (most recent call last):
+            ...
+        ValueError: A truncated tree answers no query; drop max_levels
+        """
+        return tuple(node.marking for node in self._tree.deadlocks())

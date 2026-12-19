@@ -107,6 +107,10 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
     complete, and its cut-off markings are the ones
     :meth:`truncated_markings` returns.
 
+    The graph keeps the tree it was built from, privately. A subclass that
+    answers a question about the net asks its tree, so the answer, and the
+    refusal of a truncated tree, are the tree's own.
+
     The type parameter ``M`` is the type of the markings, as for
     :class:`~masafi_sim_petri.analysis.marking_tree.MarkingTree`.
 
@@ -207,6 +211,7 @@ class MarkingGraph[M: tuple[int | Omega, ...]]:
             edges.append(
                 MarkingGraphEdge(parent.marking, transition, node.marking)
             )
+        self._tree: MarkingTree[M] = tree
         self._initial_marking: M = tree.root.marking
         self._labels: dict[M, NodeLabel] = labels
         self._markings: tuple[M, ...] = tuple(labels)
