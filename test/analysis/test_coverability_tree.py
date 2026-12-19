@@ -26,39 +26,12 @@ from masafi_sim_petri.analysis import (
     is_bounded,
     is_k_bounded,
 )
-from masafi_sim_petri.petri_net import Arc, PetriNet, Place, Transition
+from masafi_sim_petri.petri_net import PetriNet, Transition
 
 type _Weights = dict[str, int]
-
-
-def _make_net(
-    places: _Weights, transitions: dict[str, tuple[_Weights, _Weights]]
-) -> PetriNet:
-    """Build a net from what each transition takes and gives.
-
-    Parameters
-    ----------
-    places : dict of str to int
-        Each place and its initial marking, in the order of the marking.
-    transitions : dict of str to (dict, dict)
-        Each transition, with what it takes from each place and what it
-        gives to each place. A place left out has no arc.
-
-    Returns
-    -------
-    PetriNet
-        The net.
-    """
-    net = PetriNet()
-    for name, tokens in places.items():
-        net.add_place(Place(name, initial_marking=tokens))
-    for name, (takes, gives) in transitions.items():
-        transition = net.add_transition(Transition(name))
-        for place, weight in takes.items():
-            net.add_arc(Arc(net.place(place), transition, weight=weight))
-        for place, weight in gives.items():
-            net.add_arc(Arc(transition, net.place(place), weight=weight))
-    return net
+type _NetMaker = Callable[
+    [_Weights, dict[str, tuple[_Weights, _Weights]]], PetriNet
+]
 
 
 def _node_at(tree: MarkingTree, *names: str) -> MarkingTreeNode:
@@ -84,218 +57,6 @@ def _node_at(tree: MarkingTree, *names: str) -> MarkingTreeNode:
             if child.incoming_transition.name == name
         ]
     return node
-
-
-def _drain_net() -> PetriNet:
-    """Return a net whose one transition turns a token of ``a`` into three.
-
-    The reachable markings are ``(2, 0)``, ``(1, 3)`` and ``(0, 6)``.
-
-    Returns
-    -------
-    PetriNet
-        Places ``a`` and ``b`` and one transition, from ``(2, 0)``.
-    """
-    return _make_net({'a': 2, 'b': 0}, {'t': ({'a': 1}, {'b': 3})})
-
-
-def _textbook_net() -> PetriNet:
-    """Return the net of the example in Jaume's textbook.
-
-    ``t1`` puts a token in ``p2`` each time it fires and keeps the token of
-    ``p1``; ``t2`` moves both to ``p3``; ``t3`` drains ``p2`` into ``p3``.
-
-    Returns
-    -------
-    PetriNet
-        Three places and three transitions, from ``(1, 0, 0)``.
-    """
-    return _make_net(
-        {'p1': 1, 'p2': 0, 'p3': 0},
-        {
-            't1': ({'p1': 1}, {'p1': 1, 'p2': 1}),
-            't2': ({'p1': 1, 'p2': 1}, {'p3': 1}),
-            't3': ({'p2': 1, 'p3': 1}, {'p3': 1}),
-        },
-    )
-
-
-def _hidden_deadlock_net() -> PetriNet:
-    """Return the textbook net with ``t2`` taking two tokens from ``p2``.
-
-    ``t1, t1, t2`` reaches ``(0, 0, 1)``, where nothing is enabled. But ``t2``
-    cannot fire until ``t1`` has fired twice, and by then the tree has turned
-    ``p2`` into ω.
-
-    Returns
-    -------
-    PetriNet
-        Three places and three transitions, from ``(1, 0, 0)``.
-    """
-    return _make_net(
-        {'p1': 1, 'p2': 0, 'p3': 0},
-        {
-            't1': ({'p1': 1}, {'p1': 1, 'p2': 1}),
-            't2': ({'p1': 1, 'p2': 2}, {'p3': 1}),
-            't3': ({'p2': 1, 'p3': 1}, {'p3': 1}),
-        },
-    )
-
-
-def _only_grown_net() -> PetriNet:
-    """Return a net where one place grows and two keep their token.
-
-    ``t1`` borrows the token of ``p1`` and adds one to ``p2``. ``p3`` has no
-    arc at all.
-
-    Returns
-    -------
-    PetriNet
-        Three places and one transition, from ``(1, 0, 1)``.
-    """
-    return _make_net(
-        {'p1': 1, 'p2': 0, 'p3': 1},
-        {'t1': ({'p1': 1}, {'p1': 1, 'p2': 1})},
-    )
-
-
-def _two_ancestors_net() -> PetriNet:
-    """Return a net whose marking after ``t1, t2`` covers two ancestors.
-
-    ``t1`` moves the token of ``y`` to ``x``; ``t2`` has no input and adds a
-    token to ``y``. After ``t1, t2`` the marking is ``(1, 1)``: it grew in
-    ``x`` against the root ``(0, 1)`` and in ``y`` against its parent
-    ``(1, 0)``.
-
-    Returns
-    -------
-    PetriNet
-        Places ``x`` and ``y`` and two transitions, from ``(0, 1)``.
-    """
-    return _make_net(
-        {'x': 0, 'y': 1},
-        {
-            't1': ({'y': 1}, {'x': 1}),
-            't2': ({}, {'y': 1}),
-        },
-    )
-
-
-def _single_pass_net() -> PetriNet:
-    """Return a net where a second comparison would add another ω.
-
-    ``t1`` turns the token of ``y`` into two in ``x``; ``t2`` turns one token
-    of ``x`` back into one in ``y``. After ``t1, t2`` the marking as fired is
-    ``(1, 1)``. It covers the root ``(0, 1)``, so ``x`` becomes ω. The result
-    ``(ω, 1)`` would then cover the parent ``(2, 0)`` too, but that is a
-    comparison with the accelerated marking, which is not made.
-
-    Returns
-    -------
-    PetriNet
-        Places ``x`` and ``y`` and two transitions, from ``(0, 1)``.
-    """
-    return _make_net(
-        {'x': 0, 'y': 1},
-        {
-            't1': ({'y': 1}, {'x': 2}),
-            't2': ({'x': 1}, {'y': 1}),
-        },
-    )
-
-
-def _pump_net(weight: int) -> PetriNet:
-    """Return a net whose one transition adds ``weight`` tokens to ``p2``.
-
-    Parameters
-    ----------
-    weight : int
-        The weight of the arc into ``p2``.
-
-    Returns
-    -------
-    PetriNet
-        Two places and one transition, from ``(1, 0)``.
-    """
-    return _make_net(
-        {'p1': 1, 'p2': 0},
-        {'t1': ({'p1': 1}, {'p1': 1, 'p2': weight})},
-    )
-
-
-def _dead_end_with_omega_net() -> PetriNet:
-    """Return a net with a dead end before and after ``p2`` becomes ω.
-
-    ``t1`` pumps ``p2``; ``t2`` moves the token of ``p1`` to ``p3``, after
-    which nothing is enabled.
-
-    Returns
-    -------
-    PetriNet
-        Three places and two transitions, from ``(1, 0, 0)``.
-    """
-    return _make_net(
-        {'p1': 1, 'p2': 0, 'p3': 0},
-        {
-            't1': ({'p1': 1}, {'p1': 1, 'p2': 1}),
-            't2': ({'p1': 1}, {'p3': 1}),
-        },
-    )
-
-
-def _pump_twice_net() -> PetriNet:
-    """Return a net whose dead end needs ``t1`` to fire twice first.
-
-    ``t2`` takes two tokens from ``p2``, which ``t1`` adds one at a time.
-
-    Returns
-    -------
-    PetriNet
-        Three places and two transitions, from ``(1, 0, 0)``.
-    """
-    return _make_net(
-        {'p1': 1, 'p2': 0, 'p3': 0},
-        {
-            't1': ({'p1': 1}, {'p1': 1, 'p2': 1}),
-            't2': ({'p1': 1, 'p2': 2}, {'p3': 1}),
-        },
-    )
-
-
-def _murata_net() -> PetriNet:
-    """Return the net of Murata (1989), Fig. 16.
-
-    ``t3`` pumps ``p2`` while keeping the token of ``p1``; ``t1`` moves it to
-    ``p3``; ``t2`` drains ``p2`` into ``p3``. ``t0`` needs ``p1`` and ``p3``
-    together, which never happens, so it never fires.
-
-    Returns
-    -------
-    PetriNet
-        Three places and four transitions, from ``(1, 0, 0)``.
-    """
-    return _make_net(
-        {'p1': 1, 'p2': 0, 'p3': 0},
-        {
-            't0': ({'p1': 1, 'p3': 1}, {}),
-            't1': ({'p1': 1}, {'p3': 1}),
-            't2': ({'p2': 1, 'p3': 1}, {'p3': 1}),
-            't3': ({'p1': 1}, {'p1': 1, 'p2': 1}),
-        },
-    )
-
-
-_ACCELERATING_NETS: dict[str, Callable[[], PetriNet]] = {
-    'textbook': _textbook_net,
-    'hidden-deadlock': _hidden_deadlock_net,
-    'only-grown': _only_grown_net,
-    'two-ancestors': _two_ancestors_net,
-    'single-pass': _single_pass_net,
-    'parity': lambda: _pump_net(2),
-    'dead-end-with-omega': _dead_end_with_omega_net,
-    'pump-twice': _pump_twice_net,
-    'murata': _murata_net,
-}
 
 
 class TestWithoutOmega:
@@ -424,18 +185,22 @@ class TestDeadEnds:
             node.marking for node in tree.nodes_labelled(NodeLabel.DEADLOCK)
         ] == [(0, 0, 1)]
 
-    def test_a_dead_end_can_hold_omega(self) -> None:
+    def test_a_dead_end_can_hold_omega(
+        self, dead_end_with_omega_net: PetriNet
+    ) -> None:
         """A dead end under ω is a family of dead markings.
 
         ``(0, ω, 1)`` stands for ``(0, n, 1)`` with ``n`` as large as wanted,
         and every one of them is dead: nothing is enabled without ``p1``.
         """
-        tree = CoverabilityTree(_dead_end_with_omega_net())
+        tree = CoverabilityTree(dead_end_with_omega_net)
         assert [
             node.marking for node in tree.nodes_labelled(NodeLabel.DEADLOCK)
         ] == [(0, 0, 1), (0, OMEGA, 1)]
 
-    def test_the_path_to_a_dead_end_may_need_the_pump_repeated(self) -> None:
+    def test_the_path_to_a_dead_end_may_need_the_pump_repeated(
+        self, pump_twice_net: PetriNet
+    ) -> None:
         """Under ω, the path in the tree is not a firing sequence of the net.
 
         The tree reaches ``(0, ω, 1)`` by ``t1, t2``. In the net, ``t2``
@@ -443,7 +208,7 @@ class TestDeadEnds:
         ``t1`` has to fire twice. ω means "as many as wanted", and the path
         leaves out the repetitions that produce them.
         """
-        net = _pump_twice_net()
+        net = pump_twice_net
         tree = CoverabilityTree(net)
         (dead,) = tree.nodes_labelled(NodeLabel.DEADLOCK)
         assert dead.marking == (0, OMEGA, 1)
@@ -513,7 +278,7 @@ class TestAcceleration:
         )
         assert tree.is_complete is True
 
-    def test_the_root_is_compared_too(self) -> None:
+    def test_the_root_is_compared_too(self, textbook_net: PetriNet) -> None:
         """``(1, 1, 0)`` covers the root, so it is never drawn.
 
         The path Murata compares against runs from the root to the parent,
@@ -521,7 +286,7 @@ class TestAcceleration:
         "the path between the root and the node" without its ends: it would
         keep ``(1, 1, 0)`` at level 2 and introduce ω one level later.
         """
-        tree = CoverabilityTree(_textbook_net())
+        tree = CoverabilityTree(textbook_net)
         assert str(tree) == (
             '(1, 0, 0)\n'
             '└── t1 -> (1, ω, 0)\n'
@@ -530,42 +295,48 @@ class TestAcceleration:
             '        └── t3 -> (0, ω, 1) [old]'
         )
 
-    def test_only_the_places_that_grew_become_omega(self) -> None:
+    def test_only_the_places_that_grew_become_omega(
+        self, only_grown_net: PetriNet
+    ) -> None:
         """``p1`` keeps its token and ``p3`` is never touched: both stay 1."""
-        tree = CoverabilityTree(_only_grown_net())
+        tree = CoverabilityTree(only_grown_net)
         assert _node_at(tree, 't1').marking == (1, OMEGA, 1)
 
-    def test_every_covered_ancestor_adds_its_places(self) -> None:
+    def test_every_covered_ancestor_adds_its_places(
+        self, two_ancestors_net: PetriNet
+    ) -> None:
         """``(1, 1)`` grew in ``x`` against the root and in ``y`` against
         its parent, so both become ω.
 
         Taking only one covered ancestor would give ``(ω, 1)`` or ``(1, ω)``,
         depending on which one.
         """
-        tree = CoverabilityTree(_two_ancestors_net())
+        tree = CoverabilityTree(two_ancestors_net)
         assert _node_at(tree, 't1', 't2').marking == (OMEGA, OMEGA)
 
-    def test_the_comparison_is_made_once(self) -> None:
+    def test_the_comparison_is_made_once(
+        self, single_pass_net: PetriNet
+    ) -> None:
         """The marking as fired is compared, not the marking after ω.
 
         ``(1, 1)`` covers only the root, so the node is ``(ω, 1)``. Comparing
         again would find that ``(ω, 1)`` covers the parent ``(2, 0)`` and give
         ``(ω, ω)``; some later presentations do, Murata does not.
         """
-        tree = CoverabilityTree(_single_pass_net())
+        tree = CoverabilityTree(single_pass_net)
         assert _node_at(tree, 't1', 't2').marking == (OMEGA, 1)
 
 
 class TestMurataFigure16:
     """The worked example of Murata (1989), as the reference drawing."""
 
-    def test_it_draws_as_in_the_paper(self) -> None:
-        """The tree of Fig. 16, branches in name order.
+    def test_it_draws_as_in_the_paper(self, murata_net: PetriNet) -> None:
+        """The tree of the net of Fig. 16, his Fig. 18(a), in name order.
 
         ``t0`` labels no edge: it is dead, which the tree shows without
         having been asked.
         """
-        assert str(CoverabilityTree(_murata_net())) == (
+        assert str(CoverabilityTree(murata_net)) == (
             '(1, 0, 0)\n'
             '├── t1 -> (0, 0, 1) [deadlock]\n'
             '└── t3 -> (1, ω, 0)\n'
@@ -582,17 +353,21 @@ class TestWhatOmegaLoses:
     tree can avoid them on every net.
     """
 
-    def test_the_parity_is_lost(self) -> None:
+    def test_the_parity_is_lost(
+        self, make_pump_net: Callable[[int], PetriNet]
+    ) -> None:
         """Adding two tokens at a time draws as adding one at a time.
 
         Only even counts of ``p2`` are reachable, yet ``(1, ω)`` covers
         ``(1, 1)`` as well. ω says "as many as wanted", not which ones.
         """
-        assert str(CoverabilityTree(_pump_net(2))) == str(
-            CoverabilityTree(_pump_net(1))
+        assert str(CoverabilityTree(make_pump_net(2))) == str(
+            CoverabilityTree(make_pump_net(1))
         )
 
-    def test_a_reachable_deadlock_can_be_hidden(self) -> None:
+    def test_a_reachable_deadlock_can_be_hidden(
+        self, hidden_deadlock_net: PetriNet
+    ) -> None:
         """``(0, 0, 1)`` is reachable and dead, and the tree never shows it.
 
         The dead branch begins only after ``t1`` has fired twice, and by then
@@ -600,7 +375,7 @@ class TestWhatOmegaLoses:
         Jaume's textbook rule, which introduces ω one level later, misses it
         too: the limit is the tree's, not the variant's.
         """
-        net = _hidden_deadlock_net()
+        net = hidden_deadlock_net
         tree = CoverabilityTree(net)
         assert tree.nodes_labelled(NodeLabel.DEADLOCK) == ()
         assert (0, 0, 1) not in tree.markings()
@@ -608,25 +383,6 @@ class TestWhatOmegaLoses:
             net.fire(net.transition(name))
         assert net.marking == (0, 0, 1)
         assert net.enabled_transitions() == ()
-
-
-@pytest.fixture(
-    params=list(_ACCELERATING_NETS.values()), ids=list(_ACCELERATING_NETS)
-)
-def accelerating_net(request: pytest.FixtureRequest) -> PetriNet:
-    """Return each unbounded net of this module in turn.
-
-    Parameters
-    ----------
-    request : pytest.FixtureRequest
-        Carries the function that builds the net.
-
-    Returns
-    -------
-    PetriNet
-        A fresh net.
-    """
-    return request.param()
 
 
 class TestOnEveryUnboundedNet:
@@ -735,14 +491,16 @@ class TestBounds:
     in a place that is not ω is reached by some marking of the net.
     """
 
-    def test_the_bound_is_the_largest_count_wherever_it_shows(self) -> None:
+    def test_the_bound_is_the_largest_count_wherever_it_shows(
+        self, drain_net: PetriNet
+    ) -> None:
         """Each place has its own largest count, in place order.
 
         ``t`` moves one token of ``a`` into three of ``b``. ``a`` is largest
         at the root and ``b`` at the dead end, so the bounds are a marking
         that no node holds.
         """
-        assert CoverabilityTree(_drain_net()).bounds() == (2, 6)
+        assert CoverabilityTree(drain_net).bounds() == (2, 6)
 
     def test_on_a_bounded_net_it_is_the_largest_reachable_count(
         self, bounded_net: PetriNet
@@ -752,14 +510,16 @@ class TestBounds:
         largest = tuple(max(counts) for counts in zip(*reachable))
         assert CoverabilityTree(bounded_net).bounds() == largest
 
-    def test_a_pumped_place_is_omega_and_the_others_exact(self) -> None:
+    def test_a_pumped_place_is_omega_and_the_others_exact(
+        self, textbook_net: PetriNet
+    ) -> None:
         """Only ``p2`` grows; ``p1`` and ``p3`` keep exact bounds.
 
         ``p3`` holds a token only in ``(0, ω, 1)``, so its bound is read off
         a node that holds ω. The count of a place that is not ω is still a
         count the net reaches.
         """
-        tree = CoverabilityTree(_textbook_net())
+        tree = CoverabilityTree(textbook_net)
         assert tree.bounds() == (1, OMEGA, 1)
 
     def test_an_unbounded_net_has_an_omega_bound(
@@ -804,43 +564,51 @@ class TestIsCoverable:
     reachable marking.
     """
 
-    def test_a_marking_below_a_node_is_coverable(self) -> None:
+    def test_a_marking_below_a_node_is_coverable(
+        self, drain_net: PetriNet
+    ) -> None:
         """``(1, 3)`` is reachable, so ``(1, 1)`` is covered, unreached."""
-        tree = CoverabilityTree(_drain_net())
+        tree = CoverabilityTree(drain_net)
         assert tree.is_coverable((1, 1)) is True
-        assert (1, 1) not in ReachabilityTree(_drain_net()).markings()
+        assert (1, 1) not in ReachabilityTree(drain_net).markings()
 
-    def test_a_marking_below_the_bounds_may_not_be(self) -> None:
+    def test_a_marking_below_the_bounds_may_not_be(
+        self, drain_net: PetriNet
+    ) -> None:
         """``(2, 1)`` is below the bounds ``(2, 6)``, yet no node covers it.
 
         ``a`` holds two tokens only before ``t`` has put any in ``b``.
         """
-        tree = CoverabilityTree(_drain_net())
+        tree = CoverabilityTree(drain_net)
         assert tree.is_coverable((2, 1)) is False
 
-    def test_omega_covers_any_count(self) -> None:
+    def test_omega_covers_any_count(self, textbook_net: PetriNet) -> None:
         """``(1, ω, 0)`` and ``(0, ω, 1)`` cover any count in ``p2``."""
-        tree = CoverabilityTree(_textbook_net())
+        tree = CoverabilityTree(textbook_net)
         assert tree.is_coverable((1, 1000, 0)) is True
         assert tree.is_coverable((0, 1000, 1)) is True
 
-    def test_omega_covers_nothing_in_the_other_places(self) -> None:
+    def test_omega_covers_nothing_in_the_other_places(
+        self, textbook_net: PetriNet
+    ) -> None:
         """``p1`` and ``p3`` are never marked together.
 
         ``(1, 1, 1)`` is below the bounds ``(1, ω, 1)``, but the tokens of
         ``p1`` and ``p3`` come from different nodes.
         """
-        tree = CoverabilityTree(_textbook_net())
+        tree = CoverabilityTree(textbook_net)
         assert tree.is_coverable((1, 1, 1)) is False
         assert tree.is_coverable((2, 0, 0)) is False
 
-    def test_a_deadlock_hidden_under_omega_is_coverable(self) -> None:
+    def test_a_deadlock_hidden_under_omega_is_coverable(
+        self, hidden_deadlock_net: PetriNet
+    ) -> None:
         """The tree does not show ``(0, 0, 1)``, but it covers it.
 
         ``t1, t1, t2`` reaches ``(0, 0, 1)``, which no node holds; the node
         ``(0, ω, 1)`` covers it. Coverability is what ω keeps.
         """
-        tree = CoverabilityTree(_hidden_deadlock_net())
+        tree = CoverabilityTree(hidden_deadlock_net)
         assert (0, 0, 1) not in tree.markings()
         assert tree.is_coverable((0, 0, 1)) is True
 
@@ -872,13 +640,13 @@ class TestIsCoverable:
         with pytest.raises(ValueError):
             CoverabilityTree(choice_net).is_coverable((-1, 0, 0))
 
-    def test_omega_is_rejected(self) -> None:
+    def test_omega_is_rejected(self, textbook_net: PetriNet) -> None:
         """The question is about counts; ω is not one.
 
         Whether a place can hold as many tokens as wanted is answered by
         :meth:`CoverabilityTree.bounds`.
         """
-        tree = CoverabilityTree(_textbook_net())
+        tree = CoverabilityTree(textbook_net)
         with pytest.raises(TypeError):
             tree.is_coverable((1, OMEGA, 0))
 
@@ -922,19 +690,23 @@ class TestDeadTransitions:
     coverable, and then the node covering that is expanded and fires it.
     """
 
-    def test_in_murata_figure_16_only_t0_is_dead(self) -> None:
+    def test_in_murata_figure_16_only_t0_is_dead(
+        self, murata_net: PetriNet
+    ) -> None:
         """``t0`` needs ``p1`` and ``p3`` together, which never happens.
 
         The answer is the net's own transition object, not its name.
         """
-        net = _murata_net()
+        net = murata_net
         assert CoverabilityTree(net).dead_transitions() == (
             net.transition('t0'),
         )
 
-    def test_in_the_textbook_net_none_is_dead(self) -> None:
+    def test_in_the_textbook_net_none_is_dead(
+        self, textbook_net: PetriNet
+    ) -> None:
         """Every transition fires somewhere, ``t3`` below ω."""
-        assert CoverabilityTree(_textbook_net()).dead_transitions() == ()
+        assert CoverabilityTree(textbook_net).dead_transitions() == ()
 
     def test_a_transition_waiting_for_tokens_that_never_come(
         self, dead_transition_net: PetriNet
@@ -945,9 +717,11 @@ class TestDeadTransitions:
             dead_transition_net.transition('t2'),
         )
 
-    def test_they_come_in_natural_name_order(self) -> None:
+    def test_they_come_in_natural_name_order(
+        self, make_net: _NetMaker
+    ) -> None:
         """``t2`` before ``t10``, whatever order the net holds them in."""
-        net = _make_net(
+        net = make_net(
             {'p': 0}, {'t10': ({'p': 1}, {}), 't2': ({'p': 1}, {})}
         )
         assert [t.name for t in net.transitions] == ['t10', 't2']
