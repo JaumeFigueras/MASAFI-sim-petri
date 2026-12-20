@@ -10,6 +10,7 @@ from masafi_sim_petri.analysis.boundedness import (
     is_safe,
 )
 from masafi_sim_petri.analysis.conservation import is_strictly_conservative
+from masafi_sim_petri.analysis.coverability_graph import CoverabilityGraph
 from masafi_sim_petri.analysis.coverability_tree import CoverabilityTree
 from masafi_sim_petri.analysis.marking_graph import (
     MarkingGraph,
@@ -26,6 +27,7 @@ from masafi_sim_petri.analysis.reachability_graph import ReachabilityGraph
 from masafi_sim_petri.analysis.reachability_tree import ReachabilityTree
 
 __all__: list[str] = [
+    'CoverabilityGraph',
     'CoverabilityTree',
     'MarkingGraph',
     'MarkingGraphEdge',
