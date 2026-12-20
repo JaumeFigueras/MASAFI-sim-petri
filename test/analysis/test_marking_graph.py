@@ -101,6 +101,28 @@ def _no_places_net() -> PetriNet:
     return net
 
 
+def _natural_order_net() -> PetriNet:
+    """Return a net whose transitions were added out of order.
+
+    ``t11``, ``t2``, ``t10`` and ``t1`` are added in that order. Each moves
+    the token of ``p`` to a place of its own, named after it, so every
+    firing reaches a different marking.
+
+    Returns
+    -------
+    PetriNet
+        A net with five places, ``p`` first, and four transitions.
+    """
+    net = PetriNet()
+    start = net.add_place(Place('p', initial_marking=1))
+    for number in (11, 2, 10, 1):
+        place = net.add_place(Place(f'p{number}'))
+        transition = net.add_transition(Transition(f't{number}'))
+        net.add_arc(Arc(start, transition))
+        net.add_arc(Arc(transition, place))
+    return net
+
+
 def _edge(
     net: PetriNet,
     source: tuple[int | Omega, ...],
@@ -296,6 +318,31 @@ class TestHandWrittenGraphs:
         assert first.transition is cycle_net.transition('t1')
         assert second.transition is cycle_net.transition('t2')
 
+    def test_the_edges_leaving_a_marking_come_in_natural_name_order(
+        self, tree_class: TreeClass
+    ) -> None:
+        """``t2`` before ``t10``, as in the tree, not as added to the net.
+
+        The markings they reach come in the same order. Plain alphabetical
+        order would put ``t10`` right after ``t1``.
+        """
+        net = _natural_order_net()
+        graph = MarkingGraph(tree_class(net))
+
+        assert [edge.transition.name for edge in graph.edges()] == [
+            't1',
+            't2',
+            't10',
+            't11',
+        ]
+        assert graph.markings() == (
+            (1, 0, 0, 0, 0),
+            (0, 0, 0, 0, 1),
+            (0, 0, 1, 0, 0),
+            (0, 0, 0, 1, 0),
+            (0, 1, 0, 0, 0),
+        )
+
 
 class TestOmega:
     """A coverability tree folds into a graph whose markings may hold ω."""
@@ -453,6 +500,42 @@ class TestWhatAGraphHolds:
         """Only a finished tree can be folded."""
         with pytest.raises(TypeError):
             MarkingGraph(make_argument(choice_net))  # type: ignore[arg-type]
+
+
+class TestWhatAGraphLeavesToTheTree:
+    """What a tree offers and a graph does not.
+
+    In a graph a marking is a state, reached in many ways, so the members
+    that describe one occurrence on one path are not carried over: the
+    levels, the leaves, and every member of a tree node. Whoever needs a
+    path asks the tree.
+    """
+
+    @pytest.mark.parametrize(
+        'name',
+        [
+            'levels',
+            'leaves',
+            'marking',
+            'level',
+            'label',
+            'parent',
+            'incoming_transition',
+            'children',
+            'is_root',
+            'is_leaf',
+            'path_from_root',
+            'firing_sequence',
+        ],
+    )
+    def test_no_graph_has_it(self, name: str) -> None:
+        """Neither the base class nor either graph."""
+        for cls in (
+            MarkingGraph,
+            masafi_sim_petri.analysis.ReachabilityGraph,
+            masafi_sim_petri.analysis.CoverabilityGraph,
+        ):
+            assert not hasattr(cls, name), cls.__name__
 
 
 class TestLabels:
