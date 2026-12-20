@@ -208,9 +208,9 @@ much, so they can be fired again, and each time they add the same tokens to the
 places that grew. Those places can hold as many tokens as wanted, which is what
 ω says.
 
-Murata's own example, his Fig. 16, comes out as in the paper. Firing ``t3``
-from :math:`(1, 0, 0)` gives :math:`(1, 1, 0)`, which covers the root, so
-``p2`` becomes ω:
+Murata's own example, the net of his Fig. 16, gives the tree he draws in his
+Fig. 18(a). Firing ``t3`` from :math:`(1, 0, 0)` gives :math:`(1, 1, 0)`,
+which covers the root, so ``p2`` becomes ω:
 
 .. doctest::
 
@@ -237,6 +237,9 @@ from :math:`(1, 0, 0)` gives :math:`(1, 1, 0)`, which covers the root, so
 
 ``t0`` labels no edge. It needs ``p1`` and ``p3`` together, which never
 happens, so it can never fire. `What the tree answers`_ comes back to it.
+
+Folded, with each marking once, the same tree is his Fig. 18(b), the
+:doc:`coverability graph <coverability_graph>`.
 
 The root is on the path
 ~~~~~~~~~~~~~~~~~~~~~~~

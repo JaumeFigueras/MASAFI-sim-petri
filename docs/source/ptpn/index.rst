@@ -69,7 +69,8 @@ possible run:
 
 *Reachability*
    Which markings can the net ever reach from its initial marking? Building the
-   graph of all reachable markings answers most other questions.
+   :doc:`graph of all reachable markings </analysis/reachability_graph>`
+   answers most other questions.
 
 *Boundedness*
    Does any place accumulate tokens without limit? An unbounded place usually
@@ -102,9 +103,9 @@ these:
    One enabled transition fires at a time. When several transitions are enabled
    simultaneously the net does not fire them all at once; each possible choice
    leads to a different successor marking, and it is exactly that branching
-   that the reachability graph enumerates. The alternative, *maximal step*
-   semantics, fires every enabled transition together and yields a different
-   and coarser state space.
+   that the :doc:`reachability graph </analysis/reachability_graph>`
+   enumerates. The alternative, *maximal step* semantics, fires every enabled
+   transition together and yields a different and coarser state space.
 
 **Weighted arcs**
    Every arc carries a weight, defaulting to 1. Enabling and firing always

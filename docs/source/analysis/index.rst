@@ -18,3 +18,5 @@ practice.
    conservation
    reachability_tree
    coverability_tree
+   reachability_graph
+   coverability_graph

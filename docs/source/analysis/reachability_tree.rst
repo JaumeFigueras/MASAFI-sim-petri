@@ -79,6 +79,8 @@ knowing that a deadlock exists:
    >>> [transition.name for transition in deadlock.firing_sequence()]
    ['t2']
 
+.. _two-conventions:
+
 Two conventions worth stating
 -----------------------------
 
@@ -112,8 +114,9 @@ Occurrences, not states
 -----------------------
 
 The same marking appears at as many nodes as there are firing sequences
-reaching it. That is the difference between the tree and the reachability
-graph, and it is the reason the tree is worth having: in the tree a marking is
+reaching it. That is the difference between the tree and the
+:doc:`reachability graph <reachability_graph>`, and it is the reason the tree
+is worth having: in the tree a marking is
 an *occurrence*, identified by the path that reached it, and the path is the
 part you want when you are explaining why the net does something. In the graph
 it is a *state*, identified by its vector, and the paths are gone.
