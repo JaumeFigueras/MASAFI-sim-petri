@@ -696,6 +696,18 @@ def murata_fig15_net() -> PetriNet:
 
 
 @pytest.fixture
+def murata_fig17f_net() -> PetriNet:
+    """Return the net of Murata (1989), Fig. 17(f), with a dead transition.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_murata_fig17f_net`.
+    """
+    return _murata_fig17f_net()
+
+
+@pytest.fixture
 def murata_fig17g_net() -> PetriNet:
     """Return the live net of Murata (1989), Fig. 17(g).
 
@@ -705,6 +717,18 @@ def murata_fig17g_net() -> PetriNet:
         The net described in :func:`_murata_fig17g_net`.
     """
     return _murata_fig17g_net()
+
+
+@pytest.fixture
+def peterson_fig4_6_net() -> PetriNet:
+    """Return Peterson (1981), Fig. 4.6: two processes, two resources.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_peterson_fig4_6_net`.
+    """
+    return _peterson_fig4_6_net()
 
 
 @pytest.fixture

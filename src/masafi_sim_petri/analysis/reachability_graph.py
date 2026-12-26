@@ -29,12 +29,12 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
     ``MarkingTree[tuple[int, ...]]``. When the graph is complete,
     :meth:`~.MarkingGraph.markings` is the reachable set of the net.
 
-    That is also why :meth:`deadlocks` and :meth:`bottom_components` are
-    asked here and on no other graph: a complete reachability graph shows
-    every reachable marking and every firing between them, so it shows every
-    deadlock and every group of markings the net can never leave. A graph
-    cut short by ``max_levels`` does not, and the queries raise
-    :exc:`ValueError` instead.
+    That is also why :meth:`deadlocks`, :meth:`is_deadlock_free` and
+    :meth:`bottom_components` are asked here and on no other graph: a
+    complete reachability graph shows every reachable marking and every
+    firing between them, so it shows every deadlock and every group of
+    markings the net can never leave. A graph cut short by ``max_levels``
+    does not, and the queries raise :exc:`ValueError` instead.
 
     Parameters
     ----------
@@ -182,6 +182,58 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
         ValueError: A truncated tree answers no query; drop max_levels
         """
         return tuple(node.marking for node in self._tree.deadlocks())
+
+    def is_deadlock_free(self) -> bool:
+        """Return whether the net can always fire something.
+
+        It can when no reachable marking is dead, that is, when
+        :meth:`deadlocks` is empty.
+
+        This says less than liveness. A net that never stops may still have
+        a transition that never fires, or may be trapped in a cycle in which
+        some transitions never fire again.
+
+        Returns
+        -------
+        bool
+            ``True`` if every reachable marking enables some transition. A
+            net with no transitions gives ``False``: its initial marking is
+            a deadlock.
+
+        Raises
+        ------
+        ValueError
+            If the graph was cut short by ``max_levels``, as
+            :meth:`deadlocks` raises it, even when a dead end is already
+            found.
+
+        Examples
+        --------
+        A token that goes from ``p1`` to ``p2`` and back never stops:
+
+        >>> from masafi_sim_petri import Arc, PetriNet, Place, Transition
+        >>> from masafi_sim_petri.analysis import ReachabilityGraph
+        >>> net = PetriNet()
+        >>> p1 = net.add_place(Place('p1', initial_marking=1))
+        >>> p2 = net.add_place(Place('p2'))
+        >>> t1 = net.add_transition(Transition('t1'))
+        >>> t2 = net.add_transition(Transition('t2'))
+        >>> for arc in (Arc(p1, t1), Arc(t1, p2), Arc(p2, t2), Arc(t2, p1)):
+        ...     _ = net.add_arc(arc)
+        >>> ReachabilityGraph(net).is_deadlock_free()
+        True
+
+        With a ``t3`` that takes the token of ``p2`` away, it can stop:
+
+        >>> t3 = net.add_transition(Transition('t3'))
+        >>> _ = net.add_arc(Arc(p2, t3))
+        >>> graph = ReachabilityGraph(net)
+        >>> graph.is_deadlock_free()
+        False
+        >>> graph.deadlocks()
+        ((0, 0),)
+        """
+        return not self.deadlocks()
 
     def bottom_components(self) -> tuple[tuple[tuple[int, ...], ...], ...]:
         """Return the groups of markings the net can never leave.

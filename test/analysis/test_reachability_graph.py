@@ -5,8 +5,9 @@ is :class:`MarkingGraph`'s and is tested with it, so these tests cover what
 this class adds: what it is made from, a reachability tree or a net it builds
 the tree of, and what it refuses to be made from. A graph built by firing the
 net itself checks the whole construction from the outside. Last come the
-queries it adds: :meth:`ReachabilityGraph.deadlocks` and
-:meth:`ReachabilityGraph.bottom_components`.
+queries it adds: :meth:`ReachabilityGraph.deadlocks`,
+:meth:`ReachabilityGraph.bottom_components` and
+:meth:`ReachabilityGraph.is_deadlock_free`.
 """
 
 import sys
@@ -703,6 +704,136 @@ class TestBottomComponents:
         with pytest.raises(ValueError) as from_tree:
             tree.deadlocks()
         assert str(from_graph.value) == str(from_tree.value)
+
+
+class TestIsDeadlockFree:
+    """Whether the net can always fire something, whatever it has done.
+
+    It says less than liveness: a net that never stops may still have
+    transitions that never fire, or never fire again.
+    """
+
+    def test_a_cycle_never_stops(self, cycle_net: PetriNet) -> None:
+        """One transition or the other is always enabled."""
+        assert ReachabilityGraph(cycle_net).is_deadlock_free() is True
+
+    def test_a_live_net_never_stops(
+        self, murata_fig17g_net: PetriNet
+    ) -> None:
+        """In Murata's Fig. 17(g) every transition can always fire again."""
+        graph = ReachabilityGraph(murata_fig17g_net)
+
+        assert graph.is_deadlock_free() is True
+
+    def test_a_dead_transition_is_not_a_deadlock(
+        self, murata_fig17f_net: PetriNet
+    ) -> None:
+        """In Murata's Fig. 17(f) ``t1`` never fires, but the rest go on.
+
+        Peterson also calls a transition that cannot fire a deadlock. Here
+        the word is about markings, as in Murata.
+        """
+        graph = ReachabilityGraph(murata_fig17f_net)
+
+        assert graph.is_deadlock_free() is True
+
+    def test_a_net_trapped_in_a_cycle_never_stops(
+        self, two_cycles_net: PetriNet
+    ) -> None:
+        """The other cycle is lost for good, yet this one goes on."""
+        assert ReachabilityGraph(two_cycles_net).is_deadlock_free() is True
+
+    def test_a_marking_that_fires_into_itself_is_not_a_deadlock(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """A net with no places has one marking, and ``t1`` fires for ever.
+
+        It is a bottom component of one marking, as a deadlock is, but
+        something is enabled in it.
+        """
+        graph = ReachabilityGraph(make_net({}, {'t1': ({}, {})}))
+
+        assert graph.is_deadlock_free() is True
+
+    def test_a_dead_end_after_a_cycle(self, choice_net: PetriNet) -> None:
+        """The choice net may go round for a while, but ``t2`` ends it."""
+        assert ReachabilityGraph(choice_net).is_deadlock_free() is False
+
+    def test_a_net_that_always_dies(self, murata_fig15_net: PetriNet) -> None:
+        """Murata's Fig. 15 stops in one of three markings."""
+        graph = ReachabilityGraph(murata_fig15_net)
+
+        assert graph.is_deadlock_free() is False
+
+    def test_two_processes_waiting_for_each_other(
+        self, peterson_fig4_6_net: PetriNet
+    ) -> None:
+        """Peterson's Fig. 4.6: each holds what the other one needs.
+
+        One marking in six is dead, and that is enough.
+        """
+        graph = ReachabilityGraph(peterson_fig4_6_net)
+
+        assert graph.is_deadlock_free() is False
+
+    def test_a_net_with_no_transitions(self, dead_root_net: PetriNet) -> None:
+        """It has stopped before it starts."""
+        assert ReachabilityGraph(dead_root_net).is_deadlock_free() is False
+
+    def test_it_means_there_are_no_deadlocks(
+        self, bounded_net: PetriNet
+    ) -> None:
+        """On every bounded net, it agrees with ``deadlocks()``."""
+        graph = ReachabilityGraph(bounded_net)
+
+        assert graph.is_deadlock_free() is (graph.deadlocks() == ())
+
+    def test_it_is_what_firing_the_net_shows(
+        self, bounded_net: PetriNet
+    ) -> None:
+        """On every bounded net, some firing leaves every marking."""
+        markings, edges = _fire_everything(bounded_net)
+
+        graph = ReachabilityGraph(bounded_net)
+
+        assert graph.is_deadlock_free() is (
+            {edge.source for edge in edges} == markings
+        )
+
+    def test_a_limit_that_cuts_nothing_does_not_stop_the_answer(
+        self, cycle_net: PetriNet
+    ) -> None:
+        """Ten levels are more than the cycle needs: it is complete."""
+        graph = ReachabilityGraph(cycle_net, max_levels=10)
+
+        assert graph.is_deadlock_free() is True
+
+    def test_a_truncated_graph_does_not_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """A ``ValueError`` with the tree's message.
+
+        Cut at two levels, the choice net already shows its dead end, so
+        ``False`` would be right. It is refused all the same: whether a
+        graph answers depends only on whether it is complete.
+        """
+        tree = ReachabilityTree(choice_net, max_levels=2)
+
+        with pytest.raises(ValueError) as from_graph:
+            ReachabilityGraph(tree).is_deadlock_free()
+        with pytest.raises(ValueError) as from_tree:
+            tree.deadlocks()
+        assert str(from_graph.value) == str(from_tree.value)
+
+    def test_a_deadlock_below_the_cut_is_not_missed(self) -> None:
+        """The chain dies one level below a cut at two levels.
+
+        The cut graph shows no dead end, and ``True`` would be wrong.
+        """
+        graph = ReachabilityGraph(_chain_net(), max_levels=2)
+
+        with pytest.raises(ValueError):
+            graph.is_deadlock_free()
 
 
 class TestTheMarkingType:
