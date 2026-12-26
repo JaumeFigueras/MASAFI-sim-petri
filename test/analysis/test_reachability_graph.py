@@ -4,12 +4,15 @@ The reachability graph is the reachability tree expressed as a graph. Folding
 is :class:`MarkingGraph`'s and is tested with it, so these tests cover what
 this class adds: what it is made from, a reachability tree or a net it builds
 the tree of, and what it refuses to be made from. A graph built by firing the
-net itself checks the whole construction from the outside. Last comes the one
-query it adds, :meth:`ReachabilityGraph.deadlocks`.
+net itself checks the whole construction from the outside. Last come the
+queries it adds: :meth:`ReachabilityGraph.deadlocks` and
+:meth:`ReachabilityGraph.bottom_components`.
 """
 
+import sys
 import types
 from collections import deque
+from collections.abc import Callable
 
 import pytest
 
@@ -116,6 +119,44 @@ def _fire_everything(
                 pending.append(target)
     net.marking = saved
     return markings, edges
+
+
+def _reachable_from_each(
+    net: PetriNet,
+) -> dict[tuple[int, ...], frozenset[tuple[int, ...]]]:
+    """Find what each reachable marking reaches, by firing the net itself.
+
+    A plain search from every marking in turn, over the edges
+    :func:`_fire_everything` finds. It is slow and has no cleverness to get
+    wrong, which is what an independent answer needs.
+
+    Parameters
+    ----------
+    net : PetriNet
+        A bounded net.
+
+    Returns
+    -------
+    dict of tuple of int to frozenset of tuple of int
+        For each reachable marking, every marking reachable from it, itself
+        included.
+    """
+    markings, edges = _fire_everything(net)
+    successors: dict[tuple[int, ...], set[tuple[int, ...]]] = {
+        marking: set() for marking in markings
+    }
+    for edge in edges:
+        successors[edge.source].add(edge.target)
+    reachable = {}
+    for start in markings:
+        seen = {start}
+        pending = [start]
+        while pending:
+            for target in successors[pending.pop()] - seen:
+                seen.add(target)
+                pending.append(target)
+        reachable[start] = frozenset(seen)
+    return reachable
 
 
 class TestFromATree:
@@ -473,6 +514,195 @@ class TestDeadlocks:
         the class that shows every reachable marking offers it.
         """
         assert not hasattr(MarkingGraph, 'deadlocks')
+
+
+class TestBottomComponents:
+    """The groups of markings the net can never leave.
+
+    Inside a group every marking reaches every other, and no firing leads
+    out. Whatever the net does, it ends in one of them. A deadlock is the
+    smallest: one marking, and nothing to fire.
+    """
+
+    def test_a_cycle_is_one_component(self, cycle_net: PetriNet) -> None:
+        """The token goes round for ever, so both markings are in it."""
+        assert ReachabilityGraph(cycle_net).bottom_components() == (
+            ((1, 0), (0, 1)),
+        )
+
+    def test_a_choice_between_two_cycles_gives_both(
+        self, two_cycles_net: PetriNet
+    ) -> None:
+        """The initial marking is left for good, so it is in neither."""
+        assert ReachabilityGraph(two_cycles_net).bottom_components() == (
+            ((0, 1, 0, 0, 0), (0, 0, 1, 0, 0)),
+            ((0, 0, 0, 1, 0), (0, 0, 0, 0, 1)),
+        )
+
+    def test_each_deadlock_is_a_component_of_its_own(
+        self, murata_fig15_net: PetriNet
+    ) -> None:
+        """Murata's Fig. 15 dies in three markings, in the order found.
+
+        The order tells: a depth-first search meets the third one, five
+        firings deep, before the second, which is four firings deep.
+        """
+        graph = ReachabilityGraph(murata_fig15_net)
+
+        assert graph.bottom_components() == (
+            ((0, 1, 0, 1, 0, 0),),
+            ((0, 0, 1, 0, 1, 0),),
+            ((0, 0, 0, 1, 0, 0),),
+        )
+
+    def test_a_live_net_may_leave_its_initial_marking_out(
+        self, murata_fig17g_net: PetriNet
+    ) -> None:
+        """Murata's Fig. 17(g) enters a cycle of four markings and stays."""
+        graph = ReachabilityGraph(murata_fig17g_net)
+
+        assert graph.initial_marking == (1, 0, 1, 0, 0)
+        assert graph.bottom_components() == (
+            (
+                (0, 1, 1, 0, 0),
+                (1, 0, 0, 0, 1),
+                (0, 1, 0, 0, 1),
+                (0, 0, 1, 1, 0),
+            ),
+        )
+
+    def test_a_component_lists_its_markings_in_the_graphs_order(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """The order of ``markings()``, which is breadth first.
+
+        From ``p1`` the token goes to ``p2`` or ``p3``, and from ``p2`` on
+        to ``p4``. A depth-first search meets ``p4`` before ``p3``.
+        """
+        net = make_net(
+            {'p1': 1, 'p2': 0, 'p3': 0, 'p4': 0},
+            {
+                't1': ({'p1': 1}, {'p2': 1}),
+                't2': ({'p1': 1}, {'p3': 1}),
+                't3': ({'p2': 1}, {'p4': 1}),
+                't4': ({'p4': 1}, {'p1': 1}),
+                't5': ({'p3': 1}, {'p1': 1}),
+            },
+        )
+
+        assert ReachabilityGraph(net).bottom_components() == (
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+        )
+
+    def test_a_net_with_no_transitions(self, dead_root_net: PetriNet) -> None:
+        """Its initial marking is all there is, and it is never left."""
+        graph = ReachabilityGraph(dead_root_net)
+
+        assert graph.bottom_components() == (((1,),),)
+
+    def test_a_net_with_no_places(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """One empty marking, and a transition that fires for ever on it."""
+        net = make_net({}, {'t1': ({}, {})})
+
+        assert ReachabilityGraph(net).bottom_components() == (((),),)
+
+    def test_they_are_what_the_definition_says(
+        self, bounded_net: PetriNet
+    ) -> None:
+        """On every bounded net, against firing the net itself.
+
+        What a marking reaches is a bottom component exactly when every
+        marking in it reaches the same set: then nothing leads out, and any
+        two of them reach each other. None is missing, repeated or extra.
+        """
+        reachable = _reachable_from_each(bounded_net)
+        expected = {
+            group
+            for group in reachable.values()
+            if all(reachable[marking] == group for marking in group)
+        }
+
+        components = ReachabilityGraph(bounded_net).bottom_components()
+
+        assert {frozenset(component) for component in components} == expected
+        assert len(components) == len(expected)
+        for component in components:
+            assert len(component) == len(set(component))
+
+    def test_every_marking_reaches_one(self, bounded_net: PetriNet) -> None:
+        """Whatever the net has done, it can still end in one of them."""
+        components = ReachabilityGraph(bounded_net).bottom_components()
+
+        for reached in _reachable_from_each(bounded_net).values():
+            assert any(reached.issuperset(group) for group in components)
+
+    def test_they_come_in_the_graphs_order(
+        self, bounded_net: PetriNet
+    ) -> None:
+        """Each one's markings as in ``markings()``, and so are the groups.
+
+        The groups go by their first marking.
+        """
+        graph = ReachabilityGraph(bounded_net)
+        position = {m: i for i, m in enumerate(graph.markings())}
+
+        found = [
+            [position[marking] for marking in component]
+            for component in graph.bottom_components()
+        ]
+
+        assert found == sorted(sorted(component) for component in found)
+
+    def test_a_graph_deeper_than_the_recursion_limit(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """A chain of markings, one more than Python lets a function nest.
+
+        ``t1`` moves the tokens of ``p1`` to ``p2`` one at a time, until the
+        net dies. A recursive search would raise :exc:`RecursionError`.
+        """
+        tokens = sys.getrecursionlimit()
+        net = make_net(
+            {'p1': tokens, 'p2': 0}, {'t1': ({'p1': 1}, {'p2': 1})}
+        )
+
+        graph = ReachabilityGraph(net)
+
+        assert len(graph) == tokens + 1
+        assert graph.bottom_components() == (((0, tokens),),)
+
+    def test_from_a_tree_or_from_the_net(self, bounded_net: PetriNet) -> None:
+        """The same answer, whichever the graph was built from."""
+        from_tree = ReachabilityGraph(ReachabilityTree(bounded_net))
+        from_net = ReachabilityGraph(bounded_net)
+
+        assert from_tree.bottom_components() == from_net.bottom_components()
+
+    def test_a_limit_that_cuts_nothing_does_not_stop_the_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """Ten levels are more than the choice net needs: it is complete."""
+        graph = ReachabilityGraph(choice_net, max_levels=10)
+
+        assert graph.bottom_components() == (((0, 0, 1),),)
+
+    def test_a_truncated_graph_does_not_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """A ``ValueError`` with the tree's message.
+
+        A marking left unexpanded has no edge out in the cut graph, so it
+        would look like a group the net never leaves.
+        """
+        tree = ReachabilityTree(choice_net, max_levels=2)
+
+        with pytest.raises(ValueError) as from_graph:
+            ReachabilityGraph(tree).bottom_components()
+        with pytest.raises(ValueError) as from_tree:
+            tree.deadlocks()
+        assert str(from_graph.value) == str(from_tree.value)
 
 
 class TestTheMarkingType:

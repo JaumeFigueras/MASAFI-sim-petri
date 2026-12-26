@@ -1,5 +1,8 @@
 """The reachability graph of a Petri net."""
 
+from functools import cached_property
+
+from masafi_sim_petri.analysis.liveness import _strongly_connected_components
 from masafi_sim_petri.analysis.marking_graph import MarkingGraph
 from masafi_sim_petri.analysis.reachability_tree import ReachabilityTree
 from masafi_sim_petri.petri_net.petri_net import PetriNet
@@ -26,10 +29,12 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
     ``MarkingTree[tuple[int, ...]]``. When the graph is complete,
     :meth:`~.MarkingGraph.markings` is the reachable set of the net.
 
-    That is also why :meth:`deadlocks` is asked here and on no other graph:
-    a complete reachability graph shows every reachable marking, so it shows
-    every deadlock. A graph cut short by ``max_levels`` does not, and the
-    query raises :exc:`ValueError` instead.
+    That is also why :meth:`deadlocks` and :meth:`bottom_components` are
+    asked here and on no other graph: a complete reachability graph shows
+    every reachable marking and every firing between them, so it shows every
+    deadlock and every group of markings the net can never leave. A graph
+    cut short by ``max_levels`` does not, and the queries raise
+    :exc:`ValueError` instead.
 
     Parameters
     ----------
@@ -177,3 +182,88 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
         ValueError: A truncated tree answers no query; drop max_levels
         """
         return tuple(node.marking for node in self._tree.deadlocks())
+
+    def bottom_components(self) -> tuple[tuple[tuple[int, ...], ...], ...]:
+        """Return the groups of markings the net can never leave.
+
+        Inside a group every marking reaches every other, and no firing leads
+        out of it. Whatever the net does, it can always reach one of these
+        groups, and once in a group it stays there for ever. A deadlock is a
+        group of one marking, with nothing to fire.
+
+        In the words of graph theory they are the *bottom* strongly connected
+        components of the graph: those with no edge to another component.
+
+        Returns
+        -------
+        tuple of tuple of tuple of int
+            The groups, each a tuple of its markings. The markings of a group
+            are in the order of :meth:`~.MarkingGraph.markings`, and the
+            groups in the order of their first marking. There is always at
+            least one.
+
+        Raises
+        ------
+        ValueError
+            If the graph was cut short by ``max_levels``. A marking left
+            unexpanded shows no edge, so it would look like a group the net
+            never leaves.
+
+        Notes
+        -----
+        The components are found the first time they are needed, and kept.
+
+        Examples
+        --------
+        ``t1`` moves the token to ``p2``, where it goes back and forth to
+        ``p3`` for ever. ``t4`` moves it to ``p4``, where the net dies:
+
+        >>> from masafi_sim_petri import Arc, PetriNet, Place, Transition
+        >>> from masafi_sim_petri.analysis import ReachabilityGraph
+        >>> net = PetriNet()
+        >>> p1 = net.add_place(Place('p1', initial_marking=1))
+        >>> p2 = net.add_place(Place('p2'))
+        >>> p3 = net.add_place(Place('p3'))
+        >>> p4 = net.add_place(Place('p4'))
+        >>> for name, source, target in (
+        ...     ('t1', p1, p2), ('t2', p2, p3), ('t3', p3, p2), ('t4', p1, p4)
+        ... ):
+        ...     transition = net.add_transition(Transition(name))
+        ...     _ = net.add_arc(Arc(source, transition))
+        ...     _ = net.add_arc(Arc(transition, target))
+        >>> for component in ReachabilityGraph(net).bottom_components():
+        ...     print(component)
+        ((0, 1, 0, 0), (0, 0, 1, 0))
+        ((0, 0, 0, 1),)
+        """
+        self._tree._require_complete()
+        return self._bottom_components
+
+    @cached_property
+    def _components(self) -> tuple[tuple[tuple[int, ...], ...], ...]:
+        """The strongly connected components, found once and kept."""
+        return _strongly_connected_components(self.markings(), self.edges())
+
+    @cached_property
+    def _component_of(self) -> dict[tuple[int, ...], int]:
+        """The component of each marking, as its position in the tuple."""
+        return {
+            marking: position
+            for position, component in enumerate(self._components)
+            for marking in component
+        }
+
+    @cached_property
+    def _bottom_components(self) -> tuple[tuple[tuple[int, ...], ...], ...]:
+        """The components that no edge leaves, found once and kept."""
+        component_of = self._component_of
+        left = {
+            component_of[edge.source]
+            for edge in self.edges()
+            if component_of[edge.source] != component_of[edge.target]
+        }
+        return tuple(
+            component
+            for position, component in enumerate(self._components)
+            if position not in left
+        )

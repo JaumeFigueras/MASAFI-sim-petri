@@ -684,6 +684,42 @@ def old_across_branches_net() -> PetriNet:
 
 
 @pytest.fixture
+def murata_fig15_net() -> PetriNet:
+    """Return the net of Murata (1989), Fig. 15, which dies in three ways.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_murata_fig15_net`.
+    """
+    return _murata_fig15_net()
+
+
+@pytest.fixture
+def murata_fig17g_net() -> PetriNet:
+    """Return the live net of Murata (1989), Fig. 17(g).
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_murata_fig17g_net`.
+    """
+    return _murata_fig17g_net()
+
+
+@pytest.fixture
+def two_cycles_net() -> PetriNet:
+    """Return a net that ends in one of two cycles.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_two_cycles_net`.
+    """
+    return _two_cycles_net()
+
+
+@pytest.fixture
 def unbounded_net() -> PetriNet:
     """Return a net whose ``buffer`` place grows without limit.
 

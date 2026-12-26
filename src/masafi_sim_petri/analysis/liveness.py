@@ -3,9 +3,17 @@
 Peterson (1981, 4.1.4) and Murata (1989, II-C) grade a transition with the
 same five levels, from *dead*, it can never fire, to *live*, it can always
 fire again, whatever the net has done before. :class:`Liveness` names them.
+
+On a bounded net they are decided from the strongly connected components of
+the reachability graph, the largest groups of markings that all reach each
+other. The search that finds them is here too, private to the package.
 """
 
+from collections.abc import Iterator, Sequence
 from enum import IntEnum
+
+from masafi_sim_petri.analysis.marking_graph import MarkingGraphEdge
+from masafi_sim_petri.analysis.omega import Omega
 
 
 class Liveness(IntEnum):
@@ -109,3 +117,80 @@ class Liveness(IntEnum):
         '  L3'
         """
         return format(self.name, format_spec)
+
+
+def _strongly_connected_components[M: tuple[int | Omega, ...]](
+    markings: Sequence[M], edges: Sequence[MarkingGraphEdge[M]]
+) -> tuple[tuple[M, ...], ...]:
+    """Group the markings of a graph that all reach each other.
+
+    This is Tarjan's algorithm (1972): one depth-first search, in which each
+    marking gets a number when it is met and a *low* number, the smallest
+    one it is known to lead back to. A marking that leads back to nothing
+    before itself is the first one met of its component, and the rest of the
+    component is what was met after it and has no component yet.
+
+    The search keeps its path in a list instead of calling itself, so a graph
+    may be deeper than Python's recursion limit.
+
+    Parameters
+    ----------
+    markings : sequence of M
+        Every marking of the graph, each one once.
+    edges : sequence of MarkingGraphEdge
+        Every edge between them.
+
+    Returns
+    -------
+    tuple of tuple of M
+        The components. Each marking is in exactly one, alone if no cycle
+        goes through it. The markings of a component are in the order of
+        ``markings``, and the components in the order of their first marking.
+
+    Notes
+    -----
+    Tarjan finds the components from the end of the graph backwards, so they
+    are put in order at the end.
+    """
+    successors: dict[M, list[M]] = {marking: [] for marking in markings}
+    for edge in edges:
+        successors[edge.source].append(edge.target)
+
+    number: dict[M, int] = {}
+    low: dict[M, int] = {}
+    component_of: dict[M, int] = {}
+    waiting: list[M] = []
+    path: list[tuple[M, Iterator[M]]] = []
+
+    def enter(marking: M) -> None:
+        """Meet a marking: number it, and search on from it."""
+        number[marking] = low[marking] = len(number)
+        waiting.append(marking)
+        path.append((marking, iter(successors[marking])))
+
+    for start in markings:
+        if start not in number:
+            enter(start)
+        while path:
+            marking, targets = path[-1]
+            for target in targets:
+                if target not in number:
+                    enter(target)
+                    break
+                if target not in component_of:
+                    low[marking] = min(low[marking], number[target])
+            else:
+                path.pop()
+                if path:
+                    parent = path[-1][0]
+                    low[parent] = min(low[parent], low[marking])
+                if low[marking] == number[marking]:
+                    member = None
+                    while member != marking:
+                        member = waiting.pop()
+                        component_of[member] = number[marking]
+
+    components: dict[int, list[M]] = {}
+    for marking in markings:
+        components.setdefault(component_of[marking], []).append(marking)
+    return tuple(tuple(component) for component in components.values())
