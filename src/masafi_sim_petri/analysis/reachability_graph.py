@@ -34,12 +34,12 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
     :meth:`~.MarkingGraph.markings` is the reachable set of the net.
 
     That is also why :meth:`deadlocks`, :meth:`is_deadlock_free`,
-    :meth:`bottom_components` and :meth:`liveness` are asked here and on no
-    other graph: a complete reachability graph shows every reachable marking
-    and every firing between them, so it shows every deadlock, every group of
-    markings the net can never leave, and what each transition can still do.
-    A graph cut short by ``max_levels`` does not, and the queries raise
-    :exc:`ValueError` instead.
+    :meth:`bottom_components`, :meth:`liveness` and :meth:`is_live` are asked
+    here and on no other graph: a complete reachability graph shows every
+    reachable marking and every firing between them, so it shows every
+    deadlock, every group of markings the net can never leave, and what each
+    transition can still do. A graph cut short by ``max_levels`` does not,
+    and the queries raise :exc:`ValueError` instead.
 
     Parameters
     ----------
@@ -382,6 +382,62 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
             )
         self._tree._require_complete()
         return self._levels[transition]
+
+    def is_live(self) -> bool:
+        """Return whether every transition can always fire again.
+
+        A net is live when :meth:`liveness` is ``LIVE`` for each of its
+        transitions: whatever the net has done, no part of it is lost. A live
+        net never deadlocks, but a net that never deadlocks may not be live.
+
+        Returns
+        -------
+        bool
+            ``True`` if every transition of the net is live. One that is not,
+            even one that never fires, is enough for ``False``.
+
+        Raises
+        ------
+        ValueError
+            If the net has no transitions. "Every transition is live" would
+            then be true of a net that can do nothing, so the question is
+            refused. Also if the graph was cut short by ``max_levels``.
+
+        Examples
+        --------
+        A token that goes from ``p1`` to ``p2`` and back:
+
+        >>> from masafi_sim_petri import Arc, PetriNet, Place, Transition
+        >>> from masafi_sim_petri.analysis import ReachabilityGraph
+        >>> net = PetriNet()
+        >>> p1 = net.add_place(Place('p1', initial_marking=1))
+        >>> p2 = net.add_place(Place('p2'))
+        >>> t1 = net.add_transition(Transition('t1'))
+        >>> t2 = net.add_transition(Transition('t2'))
+        >>> for arc in (Arc(p1, t1), Arc(t1, p2), Arc(p2, t2), Arc(t2, p1)):
+        ...     _ = net.add_arc(arc)
+        >>> ReachabilityGraph(net).is_live()
+        True
+
+        With a ``t3`` that needs two tokens in ``p1``, the net still never
+        stops, but ``t3`` never fires:
+
+        >>> t3 = net.add_transition(Transition('t3'))
+        >>> _ = net.add_arc(Arc(p1, t3, weight=2))
+        >>> graph = ReachabilityGraph(net)
+        >>> graph.is_deadlock_free()
+        True
+        >>> graph.is_live()
+        False
+        """
+        if not self._tree._transitions:
+            raise ValueError(
+                'A net with no transitions has no liveness to decide'
+            )
+        self._tree._require_complete()
+        return all(
+            level is Liveness.LIVE for level in self._levels.values()
+        )
 
     @cached_property
     def _components(self) -> tuple[tuple[tuple[int, ...], ...], ...]:

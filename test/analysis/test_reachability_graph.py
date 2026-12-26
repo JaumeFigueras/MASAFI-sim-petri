@@ -7,8 +7,8 @@ the tree of, and what it refuses to be made from. A graph built by firing the
 net itself checks the whole construction from the outside. Last come the
 queries it adds: :meth:`ReachabilityGraph.deadlocks`,
 :meth:`ReachabilityGraph.bottom_components`,
-:meth:`ReachabilityGraph.is_deadlock_free` and
-:meth:`ReachabilityGraph.liveness`.
+:meth:`ReachabilityGraph.is_deadlock_free`,
+:meth:`ReachabilityGraph.liveness` and :meth:`ReachabilityGraph.is_live`.
 """
 
 import random
@@ -21,6 +21,7 @@ import pytest
 
 import masafi_sim_petri.analysis
 from masafi_sim_petri.analysis import (
+    CoverabilityGraph,
     CoverabilityTree,
     Liveness,
     MarkingGraph,
@@ -1214,6 +1215,158 @@ class TestLiveness:
 
         with pytest.raises(TypeError):
             graph.liveness('t1')  # type: ignore[arg-type]
+
+
+class TestIsLive:
+    """Whether every transition can always fire again."""
+
+    def test_a_cycle_is_live(self, cycle_net: PetriNet) -> None:
+        """Murata's Fig. 17(h): the token goes round for ever."""
+        assert ReachabilityGraph(cycle_net).is_live() is True
+
+    def test_a_live_net_may_never_come_back_to_its_start(
+        self, murata_fig17g_net: PetriNet
+    ) -> None:
+        """Murata's Fig. 17(g): live, though the first marking is lost."""
+        assert ReachabilityGraph(murata_fig17g_net).is_live() is True
+
+    def test_a_net_with_no_places_is_live(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """Nothing can ever disable its transition."""
+        graph = ReachabilityGraph(make_net({}, {'t1': ({}, {})}))
+
+        assert graph.is_live() is True
+
+    def test_a_net_that_dies_is_not_live(
+        self, murata_fig17d_net: PetriNet
+    ) -> None:
+        """Murata's Fig. 17(d): no transition of it is live."""
+        assert ReachabilityGraph(murata_fig17d_net).is_live() is False
+
+    def test_one_dead_transition_is_enough(
+        self, murata_fig17f_net: PetriNet
+    ) -> None:
+        """Murata's Fig. 17(f): four transitions are live and ``t1`` is not.
+
+        ``t1`` is on no edge of the graph, so the edges alone would say yes.
+        """
+        assert ReachabilityGraph(murata_fig17f_net).is_live() is False
+
+    def test_firing_for_ever_is_not_enough(
+        self, peterson_fig4_6_net: PetriNet
+    ) -> None:
+        """Peterson's Fig. 4.6: every transition is L3, and none is live."""
+        assert ReachabilityGraph(peterson_fig4_6_net).is_live() is False
+
+    def test_never_stopping_is_not_enough(
+        self, two_cycles_net: PetriNet
+    ) -> None:
+        """The net never stops, but the cycle not chosen is lost."""
+        graph = ReachabilityGraph(two_cycles_net)
+
+        assert graph.is_deadlock_free() is True
+        assert graph.is_live() is False
+
+    @pytest.mark.parametrize(
+        'places', [{'p1': 1}, {}], ids=['a-place', 'nothing-at-all']
+    )
+    def test_a_net_with_no_transitions_has_no_answer(
+        self, make_net: Callable[..., PetriNet], places: dict[str, int]
+    ) -> None:
+        """A ``ValueError``: "every transition" would speak of none.
+
+        Saying yes would call live a net that is dead from the start.
+        """
+        graph = ReachabilityGraph(make_net(places, {}))
+
+        with pytest.raises(ValueError) as error:
+            graph.is_live()
+        assert str(error.value) == (
+            'A net with no transitions has no liveness to decide'
+        )
+
+    def test_it_means_that_every_transition_is_live(
+        self, bounded_net_that_can_be_live: PetriNet
+    ) -> None:
+        """On every bounded net, it agrees with ``liveness()``."""
+        net = bounded_net_that_can_be_live
+        graph = ReachabilityGraph(net)
+
+        assert graph.is_live() is all(
+            graph.liveness(transition) is Liveness.LIVE
+            for transition in net.transitions
+        )
+
+    def test_a_live_net_never_deadlocks(
+        self, bounded_net_that_can_be_live: PetriNet
+    ) -> None:
+        """On every bounded net: live implies deadlock-free."""
+        graph = ReachabilityGraph(bounded_net_that_can_be_live)
+
+        assert not graph.is_live() or graph.is_deadlock_free()
+
+    def test_on_random_nets(self, make_net: Callable[..., PetriNet]) -> None:
+        """On 1000 random nets, by the definitions, fired on the net itself.
+
+        No live net deadlocks. The nets show all three cases there are: live,
+        deadlock-free but not live, and neither.
+        """
+        seen = set()
+        for net in _random_nets(make_net):
+            graph = ReachabilityGraph(net)
+            is_live = graph.is_live()
+            assert is_live is (
+                set(_levels_by_definition(net).values()) == {Liveness.LIVE}
+            ), str(net)
+            seen.add((is_live, graph.is_deadlock_free()))
+
+        assert seen == {(True, True), (False, True), (False, False)}
+
+    def test_a_limit_that_cuts_nothing_does_not_stop_the_answer(
+        self, cycle_net: PetriNet
+    ) -> None:
+        """Ten levels are more than the cycle needs: it is complete."""
+        assert ReachabilityGraph(cycle_net, max_levels=10).is_live() is True
+
+    def test_a_truncated_graph_does_not_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """A ``ValueError`` with the tree's message."""
+        tree = ReachabilityTree(choice_net, max_levels=2)
+
+        with pytest.raises(ValueError) as from_graph:
+            ReachabilityGraph(tree).is_live()
+        with pytest.raises(ValueError) as from_tree:
+            tree.deadlocks()
+        assert str(from_graph.value) == str(from_tree.value)
+
+
+@pytest.mark.parametrize(
+    'query', ['bottom_components', 'is_deadlock_free', 'is_live', 'liveness']
+)
+def test_only_the_reachability_graph_answers_about_liveness(
+    query: str,
+) -> None:
+    """No other graph has these queries, and no tree has them.
+
+    ω hides what a coverability graph would need to know, and the trees are
+    asked through their graph.
+
+    Parameters
+    ----------
+    query : str
+        The name of the method.
+    """
+    assert hasattr(ReachabilityGraph, query)
+    for other in (
+        MarkingGraph,
+        CoverabilityGraph,
+        MarkingTree,
+        ReachabilityTree,
+        CoverabilityTree,
+    ):
+        assert not hasattr(other, query), other.__name__
 
 
 class TestTheMarkingType:

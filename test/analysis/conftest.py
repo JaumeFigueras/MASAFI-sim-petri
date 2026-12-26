@@ -805,6 +805,29 @@ def bounded_net(request: pytest.FixtureRequest) -> PetriNet:
     return request.param()
 
 
+@pytest.fixture(
+    params=[net for net in _BOUNDED_NETS.values() if net().transitions],
+    ids=[name for name, net in _BOUNDED_NETS.items() if net().transitions],
+)
+def bounded_net_that_can_be_live(request: pytest.FixtureRequest) -> PetriNet:
+    """Return each bounded net that has transitions, in turn.
+
+    A net is live when all its transitions are, so a net without any has no
+    liveness to decide. This leaves the dead root out of ``bounded_net``.
+
+    Parameters
+    ----------
+    request : pytest.FixtureRequest
+        Carries the function that builds the net.
+
+    Returns
+    -------
+    PetriNet
+        A fresh net.
+    """
+    return request.param()
+
+
 @pytest.fixture
 def drain_net() -> PetriNet:
     """Return a net whose one transition turns a token of ``a`` into three.
