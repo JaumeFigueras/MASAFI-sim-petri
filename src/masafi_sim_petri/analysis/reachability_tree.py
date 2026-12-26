@@ -8,9 +8,11 @@ from masafi_sim_petri.analysis.marking_tree import (
     MarkingTreeNode,
     NodeLabel,
     UnboundedNetError,
+    _natural_key,
     _walk,
 )
 from masafi_sim_petri.petri_net.petri_net import PetriNet
+from masafi_sim_petri.petri_net.transition import Transition
 
 
 class ReachabilityTree(MarkingTree[tuple[int, ...]]):
@@ -128,6 +130,11 @@ class ReachabilityTree(MarkingTree[tuple[int, ...]]):
         rule = _refuse_strict_cover if refuse_unbounded else _keep
         nodes, is_complete = _walk(net, max_levels, rule)
         super().__init__(nodes, is_complete)
+        # A transition that never fires is on no branch, so a graph folded
+        # from this tree learns from here that the net has it.
+        self._transitions: tuple[Transition, ...] = tuple(
+            sorted(net.transitions, key=_natural_key)
+        )
 
     def deadlocks(self) -> tuple[MarkingTreeNode[tuple[int, ...]], ...]:
         """Return the nodes whose marking enables no transition.

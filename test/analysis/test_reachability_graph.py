@@ -6,20 +6,23 @@ this class adds: what it is made from, a reachability tree or a net it builds
 the tree of, and what it refuses to be made from. A graph built by firing the
 net itself checks the whole construction from the outside. Last come the
 queries it adds: :meth:`ReachabilityGraph.deadlocks`,
-:meth:`ReachabilityGraph.bottom_components` and
-:meth:`ReachabilityGraph.is_deadlock_free`.
+:meth:`ReachabilityGraph.bottom_components`,
+:meth:`ReachabilityGraph.is_deadlock_free` and
+:meth:`ReachabilityGraph.liveness`.
 """
 
+import random
 import sys
 import types
-from collections import deque
-from collections.abc import Callable
+from collections import Counter, deque
+from collections.abc import Callable, Iterator
 
 import pytest
 
 import masafi_sim_petri.analysis
 from masafi_sim_petri.analysis import (
     CoverabilityTree,
+    Liveness,
     MarkingGraph,
     MarkingGraphEdge,
     MarkingTree,
@@ -158,6 +161,108 @@ def _reachable_from_each(
                 pending.append(target)
         reachable[start] = frozenset(seen)
     return reachable
+
+
+def _levels_by_definition(net: PetriNet) -> dict[str, Liveness]:
+    """Grade every transition by the definitions, by firing the net itself.
+
+    Each level is asked as Peterson and Murata define it, from the highest
+    down, without components:
+
+    * live: from every reachable marking, some marking that enables the
+      transition can be reached;
+    * L2: some firing sequence fires it one time more than there are
+      markings. Two of those firings then leave from the same marking, so
+      the sequence between them can be repeated for ever: it is L3 as well,
+      and L3 is the level given;
+    * L1: some reachable marking enables it.
+
+    Parameters
+    ----------
+    net : PetriNet
+        A bounded net.
+
+    Returns
+    -------
+    dict of str to Liveness
+        The highest level of each transition, by the transition's name.
+    """
+    _, edges = _fire_everything(net)
+    reachable = _reachable_from_each(net)
+    levels = {}
+    for transition in net.transitions:
+        firings = [edge for edge in edges if edge.transition is transition]
+        enabling = {edge.source for edge in firings}
+        # Where the net can be after firing the transition 0, 1, 2... times.
+        possible = reachable[net.initial_marking]
+        for _ in range(len(reachable) + 1):
+            possible = frozenset().union(
+                *(
+                    reachable[edge.target]
+                    for edge in firings
+                    if edge.source in possible
+                )
+            )
+        if all(reached & enabling for reached in reachable.values()):
+            level = Liveness.LIVE
+        elif possible:
+            level = Liveness.L3
+        elif enabling:
+            level = Liveness.L1
+        else:
+            level = Liveness.DEAD
+        levels[transition.name] = level
+    return levels
+
+
+def _random_nets(make_net: Callable[..., PetriNet]) -> Iterator[PetriNet]:
+    """Yield 1000 small random nets, the same ones on every run.
+
+    A transition never gives more tokens than it takes, so no net can hold
+    more tokens than it starts with, and every one is bounded. Tokens taken
+    from the same place, or given to the same place, add up to a weight.
+
+    Parameters
+    ----------
+    make_net : callable
+        The ``make_net`` fixture.
+
+    Yields
+    ------
+    PetriNet
+        A net of two to four places, two to five transitions and one to
+        four tokens.
+    """
+    chance = random.Random(2002)
+    for _ in range(1000):
+        names = [f'p{i}' for i in range(1, chance.randint(2, 4) + 1)]
+        start = Counter(chance.choices(names, k=chance.randint(1, 4)))
+        transitions = {}
+        for i in range(1, chance.randint(2, 5) + 1):
+            taken = chance.choice([1, 1, 1, 2])
+            given = taken - (chance.random() < 0.1)
+            transitions[f't{i}'] = (
+                Counter(chance.choices(names, k=taken)),
+                Counter(chance.choices(names, k=given)),
+            )
+        yield make_net({name: start[name] for name in names}, transitions)
+
+
+def _levels(net: PetriNet) -> dict[str, Liveness]:
+    """Ask the graph of a net for the level of every transition.
+
+    Parameters
+    ----------
+    net : PetriNet
+        A bounded net.
+
+    Returns
+    -------
+    dict of str to Liveness
+        The level of each transition, by the transition's name.
+    """
+    graph = ReachabilityGraph(net)
+    return {t.name: graph.liveness(t) for t in net.transitions}
 
 
 class TestFromATree:
@@ -834,6 +939,281 @@ class TestIsDeadlockFree:
 
         with pytest.raises(ValueError):
             graph.is_deadlock_free()
+
+
+class TestLiveness:
+    """How much each transition can fire: the highest level it holds."""
+
+    def test_every_transition_of_a_cycle_is_live(
+        self, cycle_net: PetriNet
+    ) -> None:
+        """Murata's Fig. 17(h): each one can always fire again."""
+        assert set(_levels(cycle_net).values()) == {Liveness.LIVE}
+
+    def test_murata_fig15_is_strictly_l1(
+        self, murata_fig15_net: PetriNet
+    ) -> None:
+        """Each transition can fire, and none can fire twice."""
+        assert _levels(murata_fig15_net) == {
+            't1': Liveness.L1,
+            't2': Liveness.L1,
+            't3': Liveness.L1,
+            't4': Liveness.L1,
+            't5': Liveness.L1,
+        }
+
+    def test_murata_fig17d_has_no_live_transition(
+        self, murata_fig17d_net: PetriNet
+    ) -> None:
+        """``t1`` and ``t2`` may go round for ever, until ``t3`` fires."""
+        assert _levels(murata_fig17d_net) == {
+            't1': Liveness.L3,
+            't2': Liveness.L3,
+            't3': Liveness.L1,
+            't4': Liveness.L1,
+        }
+
+    def test_murata_fig17f_has_a_dead_transition(
+        self, murata_fig17f_net: PetriNet
+    ) -> None:
+        """``t1`` never fires, and the other four are live."""
+        assert _levels(murata_fig17f_net) == {
+            't1': Liveness.DEAD,
+            't2': Liveness.LIVE,
+            't3': Liveness.LIVE,
+            't4': Liveness.LIVE,
+            't5': Liveness.LIVE,
+        }
+
+    def test_murata_fig17g_is_live(self, murata_fig17g_net: PetriNet) -> None:
+        """Every transition is, though the initial marking never returns."""
+        assert _levels(murata_fig17g_net) == {
+            't1': Liveness.LIVE,
+            't2': Liveness.LIVE,
+            't3': Liveness.LIVE,
+            't4': Liveness.LIVE,
+        }
+
+    def test_peterson_fig4_6_is_l3(
+        self, peterson_fig4_6_net: PetriNet
+    ) -> None:
+        """Either process may go round for ever, but both may also stop."""
+        assert _levels(peterson_fig4_6_net) == {
+            't1': Liveness.L3,
+            't2': Liveness.L3,
+            't3': Liveness.L3,
+            't4': Liveness.L3,
+            't5': Liveness.L3,
+            't6': Liveness.L3,
+        }
+
+    def test_the_cycle_not_chosen_is_not_live(
+        self, two_cycles_net: PetriNet
+    ) -> None:
+        """The net never stops, yet no transition is live.
+
+        The choice, ``t1`` or ``t2``, is made once. Each cycle may go on for
+        ever, but only if it is the one chosen.
+        """
+        assert _levels(two_cycles_net) == {
+            't1': Liveness.L1,
+            't2': Liveness.L1,
+            't3': Liveness.L3,
+            't4': Liveness.L3,
+            't5': Liveness.L3,
+            't6': Liveness.L3,
+        }
+
+    def test_nothing_enabled_at_the_start(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """A cycle without its token: every transition is dead."""
+        net = make_net(
+            {'p1': 0, 'p2': 0},
+            {'t1': ({'p1': 1}, {'p2': 1}), 't2': ({'p2': 1}, {'p1': 1})},
+        )
+
+        assert _levels(net) == {'t1': Liveness.DEAD, 't2': Liveness.DEAD}
+
+    def test_a_self_loop_another_transition_can_kill(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """``t1`` gives its token back, until ``t2`` takes it away.
+
+        Firing without changing the marking is still firing, so ``t1`` can
+        fire for ever. It is not live, because ``t2`` can end it.
+        """
+        net = make_net(
+            {'p1': 1, 'p2': 0},
+            {'t1': ({'p1': 1}, {'p1': 1}), 't2': ({'p1': 1}, {'p2': 1})},
+        )
+
+        assert _levels(net) == {'t1': Liveness.L3, 't2': Liveness.L1}
+
+    def test_live_wherever_the_net_ends(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """``t1`` or ``t2`` is chosen once, and ``t3`` goes on either way.
+
+        The net ends in one of two markings, and never in the other. ``t3``
+        can fire in both, so it is live.
+        """
+        net = make_net(
+            {'p1': 1, 'p2': 0, 'p3': 0, 'on': 1},
+            {
+                't1': ({'p1': 1}, {'p2': 1}),
+                't2': ({'p1': 1}, {'p3': 1}),
+                't3': ({'on': 1}, {'on': 1}),
+            },
+        )
+
+        assert _levels(net) == {
+            't1': Liveness.L1,
+            't2': Liveness.L1,
+            't3': Liveness.LIVE,
+        }
+
+    def test_two_ways_to_the_same_end_are_not_a_cycle(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """The token goes to ``p2``, straight or through ``p3``: all L1.
+
+        The search for the components meets ``p2`` first, and finishes with
+        it. Met again from ``p3``, it must be skipped, or the markings of
+        ``p1`` and ``p3`` end up together and ``t2`` looks L3.
+        """
+        net = make_net(
+            {'p1': 1, 'p2': 0, 'p3': 0},
+            {
+                't1': ({'p1': 1}, {'p2': 1}),
+                't2': ({'p1': 1}, {'p3': 1}),
+                't3': ({'p3': 1}, {'p2': 1}),
+            },
+        )
+
+        assert _levels(net) == {
+            't1': Liveness.L1,
+            't2': Liveness.L1,
+            't3': Liveness.L1,
+        }
+
+    def test_a_net_with_no_places(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """Nothing can ever disable its transitions: they are live."""
+        net = make_net({}, {'t1': ({}, {}), 't2': ({}, {})})
+
+        assert _levels(net) == {'t1': Liveness.LIVE, 't2': Liveness.LIVE}
+
+    def test_they_are_what_the_definitions_say(
+        self, bounded_net: PetriNet
+    ) -> None:
+        """On every bounded net, against firing the net itself."""
+        assert _levels(bounded_net) == _levels_by_definition(bounded_net)
+
+    def test_they_are_what_the_definitions_say_on_random_nets(
+        self, make_net: Callable[..., PetriNet]
+    ) -> None:
+        """On 1000 random nets, which show every level but L2.
+
+        A bounded net never shows L2: what fires as often as wished can fire
+        for ever.
+        """
+        seen = set()
+        for net in _random_nets(make_net):
+            levels = _levels(net)
+            assert levels == _levels_by_definition(net), str(net)
+            seen.update(levels.values())
+
+        assert seen == {
+            Liveness.DEAD,
+            Liveness.L1,
+            Liveness.L3,
+            Liveness.LIVE,
+        }
+
+    def test_the_answer_is_a_level(self, bounded_net: PetriNet) -> None:
+        """A :class:`Liveness` member, which prints as its name.
+
+        A plain ``3`` would equal ``Liveness.L3``, so the comparisons of the
+        other tests do not tell them apart.
+        """
+        for level in _levels(bounded_net).values():
+            assert isinstance(level, Liveness)
+
+    def test_a_graph_from_a_tree_knows_the_dead_transitions(
+        self, dead_transition_net: PetriNet
+    ) -> None:
+        """``t2`` never fires, so no edge shows that the net has it.
+
+        The graph never sees the net either: the tree has to tell.
+        """
+        graph = ReachabilityGraph(ReachabilityTree(dead_transition_net))
+
+        assert (
+            graph.liveness(dead_transition_net.transition('t2'))
+            is Liveness.DEAD
+        )
+
+    @pytest.mark.parametrize(
+        'argument',
+        ['t1', Place('t1'), None],
+        ids=['a-name', 'a-place', 'none'],
+    )
+    def test_something_that_is_not_a_transition(
+        self, choice_net: PetriNet, argument: object
+    ) -> None:
+        """A ``TypeError``, for the name of a transition too."""
+        graph = ReachabilityGraph(choice_net)
+
+        with pytest.raises(TypeError):
+            graph.liveness(argument)  # type: ignore[arg-type]
+
+    def test_a_transition_of_another_net(self, choice_net: PetriNet) -> None:
+        """A ``ValueError``, even when its name is one of the net's."""
+        graph = ReachabilityGraph(choice_net)
+
+        with pytest.raises(ValueError):
+            graph.liveness(Transition('t1'))
+
+    def test_a_transition_added_after_the_graph_was_built(
+        self, cycle_net: PetriNet
+    ) -> None:
+        """A ``ValueError``: the graph is of the net as it was then."""
+        graph = ReachabilityGraph(cycle_net)
+        added = cycle_net.add_transition(Transition('added'))
+
+        with pytest.raises(ValueError):
+            graph.liveness(added)
+
+    def test_a_limit_that_cuts_nothing_does_not_stop_the_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """Ten levels are more than the choice net needs: it is complete."""
+        graph = ReachabilityGraph(choice_net, max_levels=10)
+
+        assert graph.liveness(choice_net.transition('t1')) is Liveness.L3
+
+    def test_a_truncated_graph_does_not_answer(
+        self, choice_net: PetriNet
+    ) -> None:
+        """A ``ValueError`` with the tree's message."""
+        tree = ReachabilityTree(choice_net, max_levels=2)
+
+        with pytest.raises(ValueError) as from_graph:
+            ReachabilityGraph(tree).liveness(choice_net.transition('t1'))
+        with pytest.raises(ValueError) as from_tree:
+            tree.deadlocks()
+        assert str(from_graph.value) == str(from_tree.value)
+
+    def test_the_argument_is_checked_before_the_graph(
+        self, choice_net: PetriNet
+    ) -> None:
+        """A name is a ``TypeError`` on a truncated graph as well."""
+        graph = ReachabilityGraph(choice_net, max_levels=2)
+
+        with pytest.raises(TypeError):
+            graph.liveness('t1')  # type: ignore[arg-type]
 
 
 class TestTheMarkingType:

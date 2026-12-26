@@ -696,6 +696,18 @@ def murata_fig15_net() -> PetriNet:
 
 
 @pytest.fixture
+def murata_fig17d_net() -> PetriNet:
+    """Return the net of Murata (1989), Fig. 17(d), where nothing is live.
+
+    Returns
+    -------
+    PetriNet
+        The net described in :func:`_murata_fig17d_net`.
+    """
+    return _murata_fig17d_net()
+
+
+@pytest.fixture
 def murata_fig17f_net() -> PetriNet:
     """Return the net of Murata (1989), Fig. 17(f), with a dead transition.
 

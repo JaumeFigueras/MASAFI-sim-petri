@@ -2,10 +2,14 @@
 
 from functools import cached_property
 
-from masafi_sim_petri.analysis.liveness import _strongly_connected_components
+from masafi_sim_petri.analysis.liveness import (
+    Liveness,
+    _strongly_connected_components,
+)
 from masafi_sim_petri.analysis.marking_graph import MarkingGraph
 from masafi_sim_petri.analysis.reachability_tree import ReachabilityTree
 from masafi_sim_petri.petri_net.petri_net import PetriNet
+from masafi_sim_petri.petri_net.transition import Transition
 
 
 class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
@@ -29,12 +33,13 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
     ``MarkingTree[tuple[int, ...]]``. When the graph is complete,
     :meth:`~.MarkingGraph.markings` is the reachable set of the net.
 
-    That is also why :meth:`deadlocks`, :meth:`is_deadlock_free` and
-    :meth:`bottom_components` are asked here and on no other graph: a
-    complete reachability graph shows every reachable marking and every
-    firing between them, so it shows every deadlock and every group of
-    markings the net can never leave. A graph cut short by ``max_levels``
-    does not, and the queries raise :exc:`ValueError` instead.
+    That is also why :meth:`deadlocks`, :meth:`is_deadlock_free`,
+    :meth:`bottom_components` and :meth:`liveness` are asked here and on no
+    other graph: a complete reachability graph shows every reachable marking
+    and every firing between them, so it shows every deadlock, every group of
+    markings the net can never leave, and what each transition can still do.
+    A graph cut short by ``max_levels`` does not, and the queries raise
+    :exc:`ValueError` instead.
 
     Parameters
     ----------
@@ -291,6 +296,93 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
         self._tree._require_complete()
         return self._bottom_components
 
+    def liveness(self, transition: Transition) -> Liveness:
+        """Return how much a transition can fire.
+
+        The answer is the highest level the transition holds, among the five
+        that :class:`~.Liveness` defines. A finite graph shows it by the
+        edges the transition labels:
+
+        * ``DEAD``: it labels none.
+        * ``LIVE``: it labels one inside every group of
+          :meth:`bottom_components`. The net always ends in one of those
+          groups, and there it can always come back to that edge.
+        * ``L3``: it is not live, but it labels one between two markings that
+          reach each other, or from a marking to itself. The net can go
+          through that edge for ever, but it can also leave it behind.
+        * ``L1``: it labels some, and the net can go through each of them
+          only once.
+
+        ``L2`` is never the answer: in a finite graph, a transition that can
+        fire as often as wished can also fire for ever.
+
+        Parameters
+        ----------
+        transition : Transition
+            A transition of the net the graph was built from: the net's own
+            object, not its name.
+
+        Returns
+        -------
+        Liveness
+            ``DEAD``, ``L1``, ``L3`` or ``LIVE``.
+
+        Raises
+        ------
+        TypeError
+            If ``transition`` is not a
+            :class:`~masafi_sim_petri.petri_net.transition.Transition`. Its
+            name is not one.
+        ValueError
+            If the net had no such transition when the graph, or the tree it
+            folds, was built. Or if the graph was cut short by
+            ``max_levels``: what a transition can do beyond a marking left
+            unexpanded is not known.
+
+        Notes
+        -----
+        The levels of all the transitions are found together, the first time
+        one is asked for, and kept.
+
+        Examples
+        --------
+        ``t1`` and ``t2`` move a token from ``p1`` to ``p2`` and back, until
+        ``t3`` takes it away. ``t4`` needs two tokens, and there is only one:
+
+        >>> from masafi_sim_petri import Arc, PetriNet, Place, Transition
+        >>> from masafi_sim_petri.analysis import ReachabilityGraph
+        >>> net = PetriNet()
+        >>> p1 = net.add_place(Place('p1', initial_marking=1))
+        >>> p2 = net.add_place(Place('p2'))
+        >>> t1, t2, t3, t4 = (
+        ...     net.add_transition(Transition(f't{i}')) for i in range(1, 5)
+        ... )
+        >>> for arc in (
+        ...     Arc(p1, t1), Arc(t1, p2), Arc(p2, t2), Arc(t2, p1),
+        ...     Arc(p2, t3), Arc(p1, t4, weight=2),
+        ... ):
+        ...     _ = net.add_arc(arc)
+        >>> graph = ReachabilityGraph(net)
+        >>> for transition in net.transitions:
+        ...     print(transition, graph.liveness(transition))
+        t1 L3
+        t2 L3
+        t3 L1
+        t4 DEAD
+        """
+        if not isinstance(transition, Transition):
+            raise TypeError(
+                'Liveness is asked of a Transition, got '
+                f'{type(transition).__name__}'
+            )
+        if transition not in self._tree._transitions:
+            raise ValueError(
+                f'{transition.name!r} is not a transition of the net this '
+                'graph was built from'
+            )
+        self._tree._require_complete()
+        return self._levels[transition]
+
     @cached_property
     def _components(self) -> tuple[tuple[tuple[int, ...], ...], ...]:
         """The strongly connected components, found once and kept."""
@@ -319,3 +411,37 @@ class ReachabilityGraph(MarkingGraph[tuple[int, ...]]):
             for position, component in enumerate(self._components)
             if position not in left
         )
+
+    @cached_property
+    def _levels(self) -> dict[Transition, Liveness]:
+        """The level of every transition, found in one pass and kept.
+
+        An edge that leaves a marking of a bottom component stays in it, so
+        for ``LIVE`` it is enough to see where the edges start.
+        """
+        component_of = self._component_of
+        bottom = {
+            component_of[component[0]]
+            for component in self._bottom_components
+        }
+        starts: dict[Transition, set[int]] = {
+            transition: set() for transition in self._tree._transitions
+        }
+        repeatable: set[Transition] = set()
+        for source, transition, target in self.edges():
+            starts[transition].add(component_of[source])
+            if component_of[source] == component_of[target]:
+                repeatable.add(transition)
+
+        levels = {}
+        for transition, components in starts.items():
+            if not components:
+                level = Liveness.DEAD
+            elif bottom <= components:
+                level = Liveness.LIVE
+            elif transition in repeatable:
+                level = Liveness.L3
+            else:
+                level = Liveness.L1
+            levels[transition] = level
+        return levels
