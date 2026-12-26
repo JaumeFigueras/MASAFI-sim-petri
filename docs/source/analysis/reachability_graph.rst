@@ -213,6 +213,10 @@ A complete reachability graph shows every reachable marking, so it shows every
 deadlock. That is why only this graph has the query: the
 :doc:`coverability graph <coverability_graph>` can hide a dead marking under ω.
 
+A net may never stop and still lose part of what it could do. Whether it can
+always go on, and what each transition can still do, are on the
+:doc:`liveness <liveness>` page.
+
 A truncated graph
 -----------------
 
@@ -287,7 +291,7 @@ Full API
 --------
 
 Every class and method, with its parameters and the exceptions it raises, is in
-the API reference: the construction and the deadlocks in
+the API reference: the construction and the queries in
 :doc:`reachability_graph </api/masafi_sim_petri.analysis.reachability_graph>`,
 the edge, the folding and what every graph holds in
 :doc:`marking_graph </api/masafi_sim_petri.analysis.marking_graph>`.

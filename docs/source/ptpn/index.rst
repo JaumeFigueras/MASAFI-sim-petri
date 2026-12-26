@@ -78,11 +78,14 @@ possible run:
 
 *Liveness*
    Can every transition still eventually fire, from every reachable marking? A
-   transition that can never fire again is dead code in the model.
+   transition that can never fire again is dead code in the model. A
+   transition has :doc:`five levels of liveness </analysis/liveness>`, from
+   dead to live.
 
 *Deadlock*
    Is there a reachable marking in which no transition at all is enabled? The
-   system has stopped and cannot restart.
+   system has stopped and cannot restart. A net that never deadlocks may still
+   :doc:`not be live </analysis/liveness>`.
 
 A simulation can miss a deadlock that occurs in one interleaving out of
 thousands. Reachability analysis cannot.

@@ -20,3 +20,4 @@ practice.
    coverability_tree
    reachability_graph
    coverability_graph
+   liveness
