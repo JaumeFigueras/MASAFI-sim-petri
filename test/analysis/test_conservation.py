@@ -5,6 +5,8 @@ shapes that balance, the shapes that do not, the degenerate nets, and the fact
 that the answer is read off the structure rather than off any marking.
 """
 
+import pytest
+
 from masafi_sim_petri.analysis import is_k_bounded, is_strictly_conservative
 from masafi_sim_petri.petri_net import Arc, PetriNet, Place, Transition
 
@@ -51,21 +53,37 @@ class TestConservativeNets:
         net.add_arc(Arc(join, out_b))
         assert is_strictly_conservative(net) is True
 
-    def test_a_net_without_transitions_conserves_vacuously(self) -> None:
-        """With nothing that could move a token, nothing can lose one."""
-        net = PetriNet()
-        net.add_place(Place('p1', initial_marking=3))
-        assert is_strictly_conservative(net) is True
-
-    def test_an_empty_net_conserves(self) -> None:
-        """A net with no transitions at all, not even places."""
-        assert is_strictly_conservative(PetriNet()) is True
-
     def test_a_transition_without_arcs_conserves(self) -> None:
         """Nothing in and nothing out is still a balance."""
         net = PetriNet()
         net.add_transition(Transition('t1'))
         assert is_strictly_conservative(net) is True
+
+
+class TestNetsWithNoTransitions:
+    """The question is about every transition, and these nets have none.
+
+    ``True`` would say that something balances where there is nothing to
+    weigh, so the question is refused.
+    """
+
+    def test_a_net_without_transitions_raises(self) -> None:
+        """Places and tokens, but nothing that could move them."""
+        net = PetriNet()
+        net.add_place(Place('p1', initial_marking=3))
+        with pytest.raises(ValueError) as error:
+            is_strictly_conservative(net)
+        assert str(error.value) == (
+            'A net with no transitions has no conservation to decide'
+        )
+
+    def test_an_empty_net_raises(self) -> None:
+        """No places either: the same answer."""
+        with pytest.raises(ValueError) as error:
+            is_strictly_conservative(PetriNet())
+        assert str(error.value) == (
+            'A net with no transitions has no conservation to decide'
+        )
 
 
 class TestNonConservativeNets:

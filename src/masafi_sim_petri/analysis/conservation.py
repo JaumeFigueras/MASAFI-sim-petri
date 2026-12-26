@@ -22,8 +22,16 @@ def is_strictly_conservative(net: PetriNet) -> bool:
     Returns
     -------
     bool
-        ``True`` if every transition of the net balances. A net with no
-        transitions balances vacuously.
+        ``True`` if every transition of the net balances. A transition with
+        no arcs does: it takes nothing and gives nothing.
+
+    Raises
+    ------
+    ValueError
+        If the net has no transitions. "Every transition balances" would then
+        be true with nothing weighed, so the question is refused, as
+        :meth:`~masafi_sim_petri.analysis.reachability_graph.ReachabilityGraph.is_live`
+        refuses its own.
 
     Notes
     -----
@@ -84,6 +92,10 @@ def is_strictly_conservative(net: PetriNet) -> bool:
     >>> is_strictly_conservative(net)
     False
     """
+    if not net.transitions:
+        raise ValueError(
+            'A net with no transitions has no conservation to decide'
+        )
     for transition in net.transitions:
         consumed = sum(arc.weight for arc in net.input_arcs(transition))
         produced = sum(arc.weight for arc in net.output_arcs(transition))
