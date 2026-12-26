@@ -1306,6 +1306,24 @@ class TestIsLive:
 
         assert not graph.is_live() or graph.is_deadlock_free()
 
+    def test_a_live_net_keeps_every_transition_wherever_it_ends(
+        self, bounded_net_that_can_be_live: PetriNet
+    ) -> None:
+        """Live: every bottom component holds an edge of every transition.
+
+        On every bounded net, and the other way round too: if some bottom
+        component lacks a transition, the net can end where that transition
+        never fires again, so it is not live.
+        """
+        net = bounded_net_that_can_be_live
+        graph = ReachabilityGraph(net)
+
+        assert graph.is_live() is all(
+            {edge.transition for edge in graph.edges() if edge.source in group}
+            == set(net.transitions)
+            for group in graph.bottom_components()
+        )
+
     def test_on_random_nets(self, make_net: Callable[..., PetriNet]) -> None:
         """On 1000 random nets, by the definitions, fired on the net itself.
 
