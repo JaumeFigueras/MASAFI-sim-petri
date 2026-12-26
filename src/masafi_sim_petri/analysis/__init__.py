@@ -1,7 +1,8 @@
 """Analysis over a Petri net.
 
 Structural and behavioural analysis, such as the reachability tree and the
-coverability tree, and the marking graphs that express a tree as a graph.
+coverability tree, the marking graphs that express a tree as a graph, and the
+levels of liveness.
 """
 
 from masafi_sim_petri.analysis.boundedness import (
@@ -12,6 +13,7 @@ from masafi_sim_petri.analysis.boundedness import (
 from masafi_sim_petri.analysis.conservation import is_strictly_conservative
 from masafi_sim_petri.analysis.coverability_graph import CoverabilityGraph
 from masafi_sim_petri.analysis.coverability_tree import CoverabilityTree
+from masafi_sim_petri.analysis.liveness import Liveness
 from masafi_sim_petri.analysis.marking_graph import (
     MarkingGraph,
     MarkingGraphEdge,
@@ -29,6 +31,7 @@ from masafi_sim_petri.analysis.reachability_tree import ReachabilityTree
 __all__: list[str] = [
     'CoverabilityGraph',
     'CoverabilityTree',
+    'Liveness',
     'MarkingGraph',
     'MarkingGraphEdge',
     'MarkingTree',
