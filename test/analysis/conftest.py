@@ -4,7 +4,8 @@ The reachability tree and the coverability tree are built from the same nets,
 and on a bounded net they must agree node for node. The boundedness and
 conservation tests use some of the same nets. The nets whose coverability tree
 needs ω, Murata's among them, are shared by the coverability tree and the
-coverability graph. They all live here so that every test module draws them
+coverability graph. The liveness tests add the nets Murata and Peterson give
+liveness answers for. They all live here so that every test module draws them
 from one place.
 """
 
@@ -13,6 +14,39 @@ from collections.abc import Callable
 import pytest
 
 from masafi_sim_petri.petri_net import Arc, PetriNet, Place, Transition
+
+
+type _Weights = dict[str, int]
+
+
+def _make_net(
+    places: _Weights, transitions: dict[str, tuple[_Weights, _Weights]]
+) -> PetriNet:
+    """Build a net from what each transition takes and gives.
+
+    Parameters
+    ----------
+    places : dict of str to int
+        Each place and its initial marking, in the order of the marking.
+    transitions : dict of str to (dict, dict)
+        Each transition, with what it takes from each place and what it
+        gives to each place. A place left out has no arc.
+
+    Returns
+    -------
+    PetriNet
+        The net.
+    """
+    net = PetriNet()
+    for name, tokens in places.items():
+        net.add_place(Place(name, initial_marking=tokens))
+    for name, (takes, gives) in transitions.items():
+        transition = net.add_transition(Transition(name))
+        for place, weight in takes.items():
+            net.add_arc(Arc(net.place(place), transition, weight=weight))
+        for place, weight in gives.items():
+            net.add_arc(Arc(transition, net.place(place), weight=weight))
+    return net
 
 
 def _choice_net() -> PetriNet:
@@ -181,6 +215,172 @@ def _dead_transition_net() -> PetriNet:
     return net
 
 
+def _murata_fig15_net() -> PetriNet:
+    """Return the net of Murata (1989), Fig. 15: each transition fires once.
+
+    ``t2`` moves the token of ``p1`` to ``p5``; ``t4`` takes it with the
+    token of ``p4`` and gives ``p3`` and ``p6``; ``t5`` puts a token back in
+    ``p1``; ``t1`` moves it to ``p2``, and ``t3`` takes it with the token of
+    ``p3`` into ``p4``. Murata calls the net strictly L1-live: every
+    transition can fire once, in the order ``t2, t4, t5, t1, t3``, and none
+    can fire twice. Firing ``t1`` first kills the net at once. The net is
+    safe, with 8 reachable markings, 3 of them dead.
+
+    Returns
+    -------
+    PetriNet
+        Six places and five transitions, from ``(1, 0, 0, 1, 0, 0)``.
+    """
+    return _make_net(
+        {'p1': 1, 'p2': 0, 'p3': 0, 'p4': 1, 'p5': 0, 'p6': 0},
+        {
+            't1': ({'p1': 1}, {'p2': 1}),
+            't2': ({'p1': 1}, {'p5': 1}),
+            't3': ({'p2': 1, 'p3': 1}, {'p4': 1}),
+            't4': ({'p4': 1, 'p5': 1}, {'p3': 1, 'p6': 1}),
+            't5': ({'p6': 1}, {'p1': 1}),
+        },
+    )
+
+
+def _murata_fig17d_net() -> PetriNet:
+    """Return the net of Murata (1989), Fig. 17(d), where nothing is live.
+
+    A token goes round ``p1`` and ``p2``, by ``t2`` and back by ``t1``,
+    until ``t3`` takes it from ``p2``, with the token of ``p3``, into
+    ``p4``. ``t4`` then returns one token to ``p3``, and the net dies at
+    ``(0, 0, 1, 0)``. So ``t1`` and ``t2`` can fire as often as wished
+    before that (L3), and ``t3`` and ``t4`` only once (L1). 4 reachable
+    markings, 1 of them dead.
+
+    Returns
+    -------
+    PetriNet
+        Four places and four transitions, from ``(1, 0, 1, 0)``.
+    """
+    return _make_net(
+        {'p1': 1, 'p2': 0, 'p3': 1, 'p4': 0},
+        {
+            't1': ({'p2': 1}, {'p1': 1}),
+            't2': ({'p1': 1}, {'p2': 1}),
+            't3': ({'p2': 1, 'p3': 1}, {'p4': 1}),
+            't4': ({'p4': 1}, {'p3': 1}),
+        },
+    )
+
+
+def _murata_fig17f_net() -> PetriNet:
+    """Return the net of Murata (1989), Fig. 17(f), with a dead transition.
+
+    The one token leaves ``p1`` by ``t2`` into ``p2`` or by ``t3`` into
+    ``p3``, and comes back by ``t4`` or ``t5``. ``t1`` needs ``p2`` and
+    ``p3`` together, which one token never gives, so ``t1`` is dead while
+    the other four are live, and the net never deadlocks. 3 reachable
+    markings.
+
+    Returns
+    -------
+    PetriNet
+        Three places and five transitions, from ``(1, 0, 0)``.
+    """
+    return _make_net(
+        {'p1': 1, 'p2': 0, 'p3': 0},
+        {
+            't1': ({'p2': 1, 'p3': 1}, {'p1': 1}),
+            't2': ({'p1': 1}, {'p2': 1}),
+            't3': ({'p1': 1}, {'p3': 1}),
+            't4': ({'p2': 1}, {'p1': 1}),
+            't5': ({'p3': 1}, {'p1': 1}),
+        },
+    )
+
+
+def _murata_fig17g_net() -> PetriNet:
+    """Return the net of Murata (1989), Fig. 17(g), a live net.
+
+    ``t1`` moves the token of ``p1`` to ``p2``, which leads into a cycle of
+    four markings: ``t2`` sends the token on to ``p1`` and ``p5`` with the
+    token of ``p3``, ``t1`` moves it to ``p2`` again, ``t4`` takes it with
+    ``p5`` into ``p3`` and ``p4``, and ``t3`` brings it back to ``p2``.
+    Every transition is on that cycle, so every one is live, but the initial
+    marking is never seen again. 5 reachable markings.
+
+    Returns
+    -------
+    PetriNet
+        Five places and four transitions, from ``(1, 0, 1, 0, 0)``.
+    """
+    return _make_net(
+        {'p1': 1, 'p2': 0, 'p3': 1, 'p4': 0, 'p5': 0},
+        {
+            't1': ({'p1': 1}, {'p2': 1}),
+            't2': ({'p2': 1, 'p3': 1}, {'p1': 1, 'p5': 1}),
+            't3': ({'p4': 1}, {'p2': 1}),
+            't4': ({'p2': 1, 'p5': 1}, {'p3': 1, 'p4': 1}),
+        },
+    )
+
+
+def _peterson_fig4_6_net() -> PetriNet:
+    """Return Peterson (1981), Fig. 4.6: two processes, two resources.
+
+    ``p4`` and ``p5`` are the two resources, one token each. The first
+    process, in ``p1``, ``p2`` and ``p3``, takes ``p4`` with ``t1``, then
+    ``p5`` with ``t2``, and gives both back with ``t3``. The second, in
+    ``p6``, ``p7`` and ``p8``, takes them in the other order, ``p5`` with
+    ``t4`` and ``p4`` with ``t5``, and gives them back with ``t6``. After
+    ``t1`` then ``t4`` each holds one resource and waits for the other: the
+    one deadlock. Until then either process can go round as often as
+    wished, so every transition is L3 and none is live. 6 reachable
+    markings.
+
+    Returns
+    -------
+    PetriNet
+        Eight places and six transitions, from
+        ``(1, 0, 0, 1, 1, 1, 0, 0)``.
+    """
+    return _make_net(
+        {f'p{i}': int(i in (1, 4, 5, 6)) for i in range(1, 9)},
+        {
+            't1': ({'p1': 1, 'p4': 1}, {'p2': 1}),
+            't2': ({'p2': 1, 'p5': 1}, {'p3': 1}),
+            't3': ({'p3': 1}, {'p1': 1, 'p4': 1, 'p5': 1}),
+            't4': ({'p6': 1, 'p5': 1}, {'p7': 1}),
+            't5': ({'p7': 1, 'p4': 1}, {'p8': 1}),
+            't6': ({'p8': 1}, {'p6': 1, 'p4': 1, 'p5': 1}),
+        },
+    )
+
+
+def _two_cycles_net() -> PetriNet:
+    """Return a net that ends in one of two cycles, never deadlocking.
+
+    The token of ``start`` goes by ``t1`` into the cycle of ``left1`` and
+    ``left2`` (``t3`` there, ``t4`` back), or by ``t2`` into the cycle of
+    ``right1`` and ``right2`` (``t5`` and ``t6``), and never leaves it. The
+    net never deadlocks, yet it is not live: ``t1`` and ``t2`` fire at most
+    once, and the transitions of the cycle not chosen never fire again. 5
+    reachable markings, ending in two cycles.
+
+    Returns
+    -------
+    PetriNet
+        Five places and six transitions, from ``(1, 0, 0, 0, 0)``.
+    """
+    return _make_net(
+        {'start': 1, 'left1': 0, 'left2': 0, 'right1': 0, 'right2': 0},
+        {
+            't1': ({'start': 1}, {'left1': 1}),
+            't2': ({'start': 1}, {'right1': 1}),
+            't3': ({'left1': 1}, {'left2': 1}),
+            't4': ({'left2': 1}, {'left1': 1}),
+            't5': ({'right1': 1}, {'right2': 1}),
+            't6': ({'right2': 1}, {'right1': 1}),
+        },
+    )
+
+
 _BOUNDED_NETS: dict[str, Callable[[], PetriNet]] = {
     'choice': _choice_net,
     'cycle': _cycle_net,
@@ -189,40 +389,13 @@ _BOUNDED_NETS: dict[str, Callable[[], PetriNet]] = {
     'old-beats-deadlock': _old_beats_deadlock_net,
     'old-across-branches': _old_across_branches_net,
     'dead-transition': _dead_transition_net,
+    'murata-15': _murata_fig15_net,
+    'murata-17d': _murata_fig17d_net,
+    'murata-17f': _murata_fig17f_net,
+    'murata-17g': _murata_fig17g_net,
+    'peterson-4-6': _peterson_fig4_6_net,
+    'two-cycles': _two_cycles_net,
 }
-
-
-type _Weights = dict[str, int]
-
-
-def _make_net(
-    places: _Weights, transitions: dict[str, tuple[_Weights, _Weights]]
-) -> PetriNet:
-    """Build a net from what each transition takes and gives.
-
-    Parameters
-    ----------
-    places : dict of str to int
-        Each place and its initial marking, in the order of the marking.
-    transitions : dict of str to (dict, dict)
-        Each transition, with what it takes from each place and what it
-        gives to each place. A place left out has no arc.
-
-    Returns
-    -------
-    PetriNet
-        The net.
-    """
-    net = PetriNet()
-    for name, tokens in places.items():
-        net.add_place(Place(name, initial_marking=tokens))
-    for name, (takes, gives) in transitions.items():
-        transition = net.add_transition(Transition(name))
-        for place, weight in takes.items():
-            net.add_arc(Arc(net.place(place), transition, weight=weight))
-        for place, weight in gives.items():
-            net.add_arc(Arc(transition, net.place(place), weight=weight))
-    return net
 
 
 def _drain_net() -> PetriNet:
@@ -540,6 +713,12 @@ def bounded_net(request: pytest.FixtureRequest) -> PetriNet:
     every way a branch of a complete tree can end: old on its own path, old
     across branches, a dead end, a dead root, and old beating deadlock. One
     of them carries arc weights, and one has a transition that never fires.
+
+    Six more are the nets the liveness literature gives answers for, Murata's
+    Figs. 15, 17(d), 17(f) and 17(g) and Peterson's Fig. 4.6, and one that
+    ends in either of two cycles. Between them they show every liveness level
+    a bounded net can have, deadlocks reached after a cycle, and an initial
+    marking never seen again.
 
     Parameters
     ----------
